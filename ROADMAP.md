@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: **Tech stack is final. Evaluating data sources.**
+Status: **Step 0 done (2026-09-23). Floorsheet 2024 → today is loaded locally. Next: the rest of the floorsheet backfill (viking303 for 2014–2022, Chukul for 2022–2023).**
 
 ## Decided
 - Private GitHub repo
@@ -19,7 +19,7 @@ Status: **Tech stack is final. Evaluating data sources.**
 | Dashboard | Streamlit Community Cloud | Free, Python, one private app |
 
 ## Build steps
-0. Setup: repo, accounts, Python project
+0. ✅ Setup: uv project, local git, per-day streaming loader, AKT8 + HF archives loaded (50.4M rows, 619 days, 813 MB)
 1. Test whether the sites can be reached from GitHub's servers (some may block IPs outside Nepal)
 2. Prices (OHLCV): scraper, history download, check
 3. Company list and fundamentals
@@ -39,7 +39,7 @@ Status: **Tech stack is final. Evaluating data sources.**
 | HF urekmazino69 | 2024-01-02 to 2026-08-26 | CSV.gz, 730 MB, 603 days, 49.7M rows | **Trustworthy.** Row counts and turnover match Merolagani's totals to the paisa. Issues: `time` is empty before 2025-11-27; `contract_no` isn't unique, so compare rows by their values instead; on 2024-07-29 and 2024-08-01, rates are rounded to whole rupees, so re-download those two days. It's missing 3 sessions. |
 | GitHub AKT8/tradedata | 2025-01-01 to today (updated daily) | Parquet, about 609 MB, 395 days, 30.8M rows | **Cleanest source.** No duplicates, no nulls, and every amount matches quantity × rate. 2026-09-02 = 39,673 rows, identical to Chukul. Includes trade time and broker names. |
 
-### Floorsheet backfill plan (proposed)
+### Floorsheet backfill plan (approved)
 | Date range | Source |
 |---|---|
 | 2025-01-01 → today | AKT8 archive |
@@ -61,5 +61,8 @@ Status: **Tech stack is final. Evaluating data sources.**
 - Bank ratios (NPL, CAR, CD ratio) are only partly available. We may need to parse them from quarterly reports later.
 
 ## Open questions
-- Floorsheet 2014–2022: we accept the gap of about 0.1–1% per day from viking303. Optional later: check whether ShareHub's API or Nepse Signal could fill it.
-- Fundamentals: store `eps_ttm` (NepseAlpha) separately from `eps_annualized` (yonepse/Merolagani)? Waiting for the owner's decision.
+- (none open)
+
+## Decisions log
+- 2026-09-23: the viking303 gap (about 0.1–1% of rows per day, 2014-05 → 2022-01) is accepted. Optional later: check whether ShareHub's API or Nepse Signal could fill it.
+- 2026-09-23: `eps_ttm` (NepseAlpha, true TTM) is stored separately from `eps_annualized` (run-rate).

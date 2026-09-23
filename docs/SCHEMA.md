@@ -94,7 +94,8 @@ Raw stays source-shaped at `data/raw/<source>/<table>/<key>.parquet`; clean is o
 | quarter | SMALLINT | no | PK part 1–4 | `4` |
 | fy_start_date | DATE | no | AD, via nepali-datetime | `2025-07-17` |
 | eps | DOUBLE | yes | reported for qtr | `24.66` |
-| eps_annualized | DOUBLE | yes | annualized | `28.36` |
+| eps_annualized | DOUBLE | yes | run-rate: cumulative profit ÷ shares × 4/Q (yonepse, merolagani) | `28.36` |
+| eps_ttm | DOUBLE | yes | true trailing 12 months (nepsealpha `eps_ttm`) | `27.74` |
 | bvps | DOUBLE | yes | book value/share | `247.28` |
 | net_profit | DECIMAL(18,2) | yes | NPR | `7127566000.00` |
 | revenue | DECIMAL(18,2) | yes | operating income | `6764646000.00` |
@@ -119,11 +120,12 @@ Raw stays source-shaped at `data/raw/<source>/<table>/<key>.parquet`; clean is o
 | field group | priority |
 |---|---|
 | dividends + history before last 8 qtrs | merolagani > yonepse > sharesansar |
-| ratios (pe, pb, roe, roa, eps_annualized/TTM) | nepsealpha > merolagani > yonepse |
+| ratios (pe, pb, roe, roa, eps_ttm) | nepsealpha > merolagani > yonepse |
+| eps_annualized | yonepse > merolagani |
 | quarterly eps/net_profit/bvps/paid_up | yonepse > nepsealpha > merolagani |
 - Bank fields (npl, car, cd_ratio, deposits, loans, net_interest_income, base_rate, spread) stay NULL for now; parsing them from quarterly-report PDFs is a later phase.
 - Validation: quarter 1–4; eps_annualized≈eps×4/Q for Q1–Q3 (±5% warn, banks seasonal); bvps>0; pe sign matches eps sign.
-- Map: yonepse `reports[{quarter→1–4, fy_nepali 2082-2083→082-083, eps, pe, paid_up_capital, profit→net_profit, net_worth_per_share→bvps, documents[0].submitted_date→report_published_date}]` (NABIL Q4 081-082 verified); nepsealpha `financialsEPS.value→eps + quartesGrowths[eps_ttm/roe_ttm×100/roa_ttm×100/net_profit/revenue/bvps] + otherQuartGrowths[pe/pb]`→rows; merolagani snapshot EPS/PB→latest quarter only; sharesansar→none (PDF links to raw).
+- Map: yonepse `reports[{quarter→1–4, fy_nepali 2082-2083→082-083, eps, pe, paid_up_capital, profit→net_profit, net_worth_per_share→bvps, documents[0].submitted_date→report_published_date}]` (NABIL Q4 081-082 verified); nepsealpha `financialsEPS.value→eps + quartesGrowths[eps_ttm→eps_ttm/roe_ttm×100/roa_ttm×100/net_profit/revenue/bvps] + otherQuartGrowths[pe/pb]`→rows; merolagani snapshot EPS/PB→latest quarter only; sharesansar→none (PDF links to raw).
 ## 7. dividends — grain: symbol×fiscal_year×payout; no partition
 | name | type | null | description | example |
 |---|---|---|---|---|
