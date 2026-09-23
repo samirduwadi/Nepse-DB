@@ -1,0 +1,181 @@
+# NEPSE canonical schema (clean layer: `data/clean/<table>/year=YYYY/*.parquet`)
+Raw stays source-shaped at `data/raw/<source>/<table>/<key>.parquet`; clean is one row per fact, below. Stack: Python (polars, httpx) → Parquet → DuckDB → MotherDuck.
+## Global conventions
+- snake_case; symbols `UPPER(TRIM())`, e.g. `NABIL`. Money in NPR. Percentages as percent units (`10.5`, not `0.105`).
+- Dates in AD as DATE; times Nepal local (UTC+05:45); TIMESTAMP columns hold UTC. FY `fiscal_year` VARCHAR `'082-083'` (BS) + `fy_start_date` DATE computed via PyPI `nepali-datetime`: `nepali_datetime.date(BS_Y,4,1).to_datetime_date()` (1 Shrawan → AD).
+- `source` VARCHAR enum: `chukul|merolagani|sharehub|nepse|nepsealpha|sharesansar|yonepse|hf_urekmazino69|akt8_tradedata|hf_ankitsanjyal`.
+- Every clean table has `ingested_at TIMESTAMP` (UTC). Partition clean by `year` (AD year of main date; see per table).
+- Trading-day calendars must not assume a fixed weekday set: NEPSE week changed Sun–Thu → Mon–Fri around 2026-04-10 (seen in both archives).
+## 1. companies — master; grain: one row per symbol ever listed (incl. delisted/merged)
+| name | type | null | description | example |
+|---|---|---|---|---|
+| symbol | VARCHAR | no | PK, NEPSE ticker | `NABIL` |
+| name | VARCHAR | no | full name | `Nabil Bank Limited` |
+| sector | VARCHAR | yes | NEPSE sector | `Commercial Banks` |
+| instrument_type | VARCHAR | no | equity/mutual_fund/debenture/promoter/preferred | `equity` |
+| listed_shares | BIGINT | yes | units listed | `270569970` |
+| paid_up_capital | DECIMAL(18,2) | yes | NPR | `27056997000.00` |
+| face_value | DOUBLE | yes | NPR per share | `100.0` |
+| listing_date | DATE | yes | AD | `1994-05-12` |
+| status | VARCHAR | no | active/suspended/delisted/merged | `active` |
+| nepse_security_id | INTEGER | yes | NEPSE id (NABIL=131) | `131` |
+| updated_at | TIMESTAMP | no | source refresh, UTC | `2026-09-17T17:45:50Z` |
+| source | VARCHAR | no | winner source | `merolagani` |
+| ingested_at | TIMESTAMP | no | UTC | `2026-09-23T06:00:00Z` |
+- PK `symbol`. No partition (small). Validation: symbol unique/uppercase; listed_shares>0; paid_up≈listed×face (±1%).
+- Map: merolagani `Listed Shares/Total Paidup Value/Sector/Company Name`→cols; nepsealpha `masterData.shares_outstnading/book_value + stocksGenralInfo.* + stock_info.sector`→cols; yonepse `profiles.json rows[id→nepse_security_id,symbol,status]`→cols; nepalstock `nots/company/list + nots/security/profile/{id}`→cols; sharesansar company info→cols.
+## 2. symbol_history — renames/mergers; grain: one event
+| name | type | null | description | example |
+|---|---|---|---|---|
+| old_symbol | VARCHAR | no | PK part (illustrative) | `OLDCO` |
+| new_symbol | VARCHAR | no | PK part (illustrative) | `NEWCO` |
+| effective_date | DATE | no | PK part, AD | `2020-01-01` |
+| event_type | VARCHAR | no | rename/merger/acquisition/split | `rename` |
+| ratio | VARCHAR | yes | swap, e.g. | `1:0.5` |
+| source | VARCHAR | no | | `nepse` |
+| ingested_at | TIMESTAMP | no | UTC | `2026-09-23T06:00:00Z` |
+- PK `(old_symbol,new_symbol,effective_date)`. Validation: dates real trading-era; join check every floorsheet/ohlcv symbol resolves via history.
+- Map: nepalstock `nots/security/corporate-actions` + notices→rows; sharesansar/merolagani AGM/news (manual/curated)→rows.
+## 3. floorsheet — grain: one trade; partition `year(trade_date)`
+| name | type | null | description | example |
+|---|---|---|---|---|
+| contract_id | VARCHAR | no | PK, composite code not number | `2026090205010473` |
+| trade_date | DATE | no | AD | `2026-09-02` |
+| trade_time | TIME | yes | null when source lacks it | `10:46:00` |
+| symbol | VARCHAR | no | | `NABIL` |
+| buyer_broker | SMALLINT | no | FK → brokers.broker_id, numbers only | `58` |
+| seller_broker | SMALLINT | no | FK → brokers.broker_id, numbers only | `26` |
+| quantity | BIGINT | no | whole units only; fractions rejected | `10` |
+| rate | DECIMAL(12,2) | no | NPR, exact (summed/compared) | `540.60` |
+| amount | DECIMAL(18,2) | no | NPR | `5406.00` |
+| source | VARCHAR | no | | `akt8_tradedata` |
+| ingested_at | TIMESTAMP | no | UTC | `2026-09-23T06:00:00Z` |
+- PK `contract_id`. Type calls (verified): VARCHAR because IDs grew 15 digits (2018 `201801025670587`)→16 (2026 `2026090205010473`); both fit BIGINT today but it is a date+seq code, string joins HF/ML/AKT8 exactly and is overflow-proof. Quantity BIGINT: NEPSE trades whole units only (fullcrawl 2026-09-02: 39,626 rows all whole after comma-strip `2,880`→2880).
+- Validation: qty>0 whole (fractional qty, e.g. Chukul `40.0` with nonzero fraction, is a data error: log and reject, never round); rate>0, amount>0; `|amount−qty×rate| ≤ MAX(1.00, 0.001×amount)` — accepted starting rule, review after first full backfill; brokers FK to brokers.broker_id (warn if outside 1–~100); no dup contract_id; trade_date matches file/partition.
+- Map: merolagani `txn/qty/rate/amount/buyer/seller` (strip commas; numbers only, no time)→row; HF `contract_no/calculation_date/time/stock_symbol/buyer/seller/quantity/rate/amount` (+`id` kept in raw only)→row; AKT8 `contractId→VARCHAR/businessDate→trade_date/tradeTime→trade_time/symbol/buyerMemberId/sellerMemberId (numbers only; names go to brokers)/contractQuantity/contractRate/contractAmount`→row; Chukul `contract id/qty/rate/amount`→row (reject fractional qty).
+## 4. ohlcv_daily — grain: symbol×day, raw unadjusted; partition `year(trade_date)`
+| name | type | null | description | example |
+|---|---|---|---|---|
+| symbol | VARCHAR | no | PK part | `NABIL` |
+| trade_date | DATE | no | PK part | `2026-08-26` |
+| open | DOUBLE | yes | NPR raw | `873.0` |
+| high | DOUBLE | yes | NPR raw | `879.0` |
+| low | DOUBLE | yes | NPR raw | `851.0` |
+| close | DOUBLE | yes | NPR raw | `879.0` |
+| prev_close | DOUBLE | yes | null if unknown | `873.0` |
+| volume | BIGINT | yes | units | `799` |
+| turnover | DOUBLE | yes | NPR | `5406.0` |
+| trades | INTEGER | yes | count | `42` |
+| source | VARCHAR | no | | `sharehub` |
+| ingested_at | TIMESTAMP | no | UTC | `2026-09-23T06:00:00Z` |
+- PK `(symbol,trade_date)`. Adjusted prices NOT stored; derived later via corporate_actions. Validation: high≥low, high≥open/close≥low; volume/turnover≥0.
+- Map: sharehub `time(ms)→trade_date/open/close/high/low/volume` (no turnover/trades)→row; NEPSE daily price + merolagani price history→full rows. HF urekmazino69 has NO daily stock prices (floorsheet + indices only). Cross-check: derive OHLCV from floorsheet per symbol×day (open=first trade by time/contract_id, high/low=max/min rate, close=last, volume=sum qty, turnover=sum amount, trades=count) and diff vs scraped row.
+## 5. indices_daily — grain: index×day; partition `year(trade_date)`
+| name | type | null | description | example |
+|---|---|---|---|---|
+| index_name | VARCHAR | no | PK part: NEPSE/Sensitive/Float/sector sub-index | `NEPSE` |
+| trade_date | DATE | no | PK part | `2026-08-26` |
+| open | DOUBLE | yes | | `2558.0` |
+| high | DOUBLE | yes | | `2570.0` |
+| low | DOUBLE | yes | | `2550.0` |
+| close | DOUBLE | yes | | `2558.35` |
+| turnover | DOUBLE | yes | NPR | `4773900000.0` |
+| volume | BIGINT | yes | | `9000000` |
+| transactions | INTEGER | yes | | `85000` |
+| source | VARCHAR | no | | `hf_urekmazino69` |
+| ingested_at | TIMESTAMP | no | UTC | `2026-09-23T06:00:00Z` |
+- PK `(index_name,trade_date)`. Validation: index_name from fixed list; close>0; monotony not required (corrections allowed, newest wins).
+- Map: HF indices (back to 1997)→rows; NEPSE `nots/market/graphdata`→rows.
+## 6. fundamentals_quarterly — grain: symbol×fiscal_year×quarter; partition `year(fy_start_date)`
+| name | type | null | description | example |
+|---|---|---|---|---|
+| symbol | VARCHAR | no | PK part | `NABIL` |
+| fiscal_year | VARCHAR | no | PK part, BS | `082-083` |
+| quarter | SMALLINT | no | PK part 1–4 | `4` |
+| fy_start_date | DATE | no | AD, via nepali-datetime | `2025-07-17` |
+| eps | DOUBLE | yes | reported for qtr | `24.66` |
+| eps_annualized | DOUBLE | yes | annualized | `28.36` |
+| bvps | DOUBLE | yes | book value/share | `247.28` |
+| net_profit | DECIMAL(18,2) | yes | NPR | `7127566000.00` |
+| revenue | DECIMAL(18,2) | yes | operating income | `6764646000.00` |
+| reserves | DECIMAL(18,2) | yes | NPR | `null` |
+| paid_up_capital | DECIMAL(18,2) | yes | NPR | `27056996729.00` |
+| roe | DOUBLE | yes | percent units | `11.36` |
+| roa | DOUBLE | yes | percent units | `1.08` |
+| pe | DOUBLE | yes | × | `20.39` |
+| pb | DOUBLE | yes | × | `2.29` |
+| npl | DOUBLE | yes | bank-only % | `null` |
+| car | DOUBLE | yes | bank-only % | `null` |
+| cd_ratio | DOUBLE | yes | bank-only % | `null` |
+| net_interest_income | DECIMAL(18,2) | yes | bank-only NPR | `null` |
+| deposits | DECIMAL(18,2) | yes | bank-only NPR | `null` |
+| loans | DECIMAL(18,2) | yes | bank-only NPR | `null` |
+| base_rate | DOUBLE | yes | bank-only % | `null` |
+| spread | DOUBLE | yes | bank-only % | `null` |
+| report_published_date | DATE | yes | submitted_date AD | `2025-08-12` |
+| source | VARCHAR | no | winner | `yonepse` |
+| ingested_at | TIMESTAMP | no | UTC | `2026-09-23T06:00:00Z` |
+- PK `(symbol,fiscal_year,quarter)`. Percents stored ×100 (nepsealpha `roe 0.1136`→`11.36` on ingest; verified NABIL props 2026-09-23). Conflict rule: raw keeps all sources; clean picks per field group (tie-break newest report_published_date):
+| field group | priority |
+|---|---|
+| dividends + history before last 8 qtrs | merolagani > yonepse > sharesansar |
+| ratios (pe, pb, roe, roa, eps_annualized/TTM) | nepsealpha > merolagani > yonepse |
+| quarterly eps/net_profit/bvps/paid_up | yonepse > nepsealpha > merolagani |
+- Bank fields (npl, car, cd_ratio, deposits, loans, net_interest_income, base_rate, spread) stay NULL for now; parsing them from quarterly-report PDFs is a later phase.
+- Validation: quarter 1–4; eps_annualized≈eps×4/Q for Q1–Q3 (±5% warn, banks seasonal); bvps>0; pe sign matches eps sign.
+- Map: yonepse `reports[{quarter→1–4, fy_nepali 2082-2083→082-083, eps, pe, paid_up_capital, profit→net_profit, net_worth_per_share→bvps, documents[0].submitted_date→report_published_date}]` (NABIL Q4 081-082 verified); nepsealpha `financialsEPS.value→eps + quartesGrowths[eps_ttm/roe_ttm×100/roa_ttm×100/net_profit/revenue/bvps] + otherQuartGrowths[pe/pb]`→rows; merolagani snapshot EPS/PB→latest quarter only; sharesansar→none (PDF links to raw).
+## 7. dividends — grain: symbol×fiscal_year×payout; no partition
+| name | type | null | description | example |
+|---|---|---|---|---|
+| symbol | VARCHAR | no | PK part | `NABIL` |
+| fiscal_year | VARCHAR | no | PK part `082-083` | `082-083` |
+| seq | SMALLINT | no | PK part, payout # in FY, default 1 | `1` |
+| cash_pct | DOUBLE | yes | % | `10.80` |
+| bonus_pct | DOUBLE | yes | % | `5.00` |
+| total_pct | DOUBLE | yes | % | `15.80` |
+| announcement_date | DATE | yes | AD | `2026-09-17` |
+| agm_date | DATE | yes | AD | `2026-01-12` |
+| book_close_date | DATE | yes | AD | `2026-09-30` |
+| status | VARCHAR | no | proposed/approved/distributed | `proposed` |
+| source | VARCHAR | no | | `yonepse` |
+| ingested_at | TIMESTAMP | no | UTC | `2026-09-23T06:00:00Z` |
+- PK `(symbol,fiscal_year,seq)`. Normalize `2082/2083`→`082-083`. `seq` exists because one FY can have two payouts (merolagani shows two rows for FY 079-080). Validation: total≈cash+bonus (±0.01); pct 0–100.
+- Map: yonepse `records[bonus/cash/total/announce→announcement_date/bookclose→book_close_date/fiscalYear]`→row; merolagani inline history (to FY 067-068) + announcements `Cash Dividend/Bonus/Bookclose/AGM date`→row; sharesansar latest div row→row; nepsealpha payout ratios→not stored (different grain).
+## 8. corporate_actions — grain: one issue event; no partition (tiny)
+| name | type | null | description | example |
+|---|---|---|---|---|
+| symbol | VARCHAR | no | PK part | `NABIL` |
+| action_type | VARCHAR | no | PK part: right/ipo/fpo/auction/debenture | `right` |
+| open_date | DATE | no | PK part | `2024-03-01` |
+| ratio | VARCHAR | yes | e.g. | `1:0.5` |
+| price | DOUBLE | yes | NPR (premium incl.) | `100.0` |
+| units | BIGINT | yes | | `5000000` |
+| close_date | DATE | yes | | `2024-03-15` |
+| book_close_date | DATE | yes | | `2024-02-20` |
+| source | VARCHAR | no | | `sharesansar` |
+| ingested_at | TIMESTAMP | no | UTC | `2026-09-23T06:00:00Z` |
+- PK `(symbol,action_type,open_date)`. Validation: open≤close; ratio matches `^\d+(\.\d+)?:\d+(\.\d+)?$` when present.
+- Map: yonepse `ipo/{upcoming,old}.json`→ipo rows; sharesansar right/auction tabs→rows; merolagani Right headers→rows; nepalstock `nots/application/*` PDFs→raw, parsed rows.
+## 9. brokers — grain: one broker; no partition (tiny)
+| name | type | null | description | example |
+|---|---|---|---|---|
+| broker_id | SMALLINT | no | PK 1–~100 | `58` |
+| name | VARCHAR | no | canonical | `Sri Hari Securities Pvt. Ltd.` |
+| active | BOOLEAN | no | seen in last year | `true` |
+| ingested_at | TIMESTAMP | no | UTC | `2026-09-23T06:00:00Z` |
+- PK `broker_id`. `brokers` is the lookup table: floorsheet stores numbers only, names live here. Authority for names is AKT8 `buyerBrokerName/sellerBrokerName` (full names). Validation: id>0; one canonical name per id.
+- Map: AKT8 `buyerMemberId/sellerMemberId + buyerBrokerName/sellerBrokerName`→rows; HF/ML numeric ids→FK check (no names stored in floorsheet).
+## 10. ingest_log — pipeline manifest; grain: one fetch attempt; partition `year(fetched_at)`
+| name | type | null | description | example |
+|---|---|---|---|---|
+| source | VARCHAR | no | PK part | `merolagani` |
+| table_name | VARCHAR | no | PK part | `floorsheet` |
+| partition_key | VARCHAR | no | PK part: date/symbol | `2026-09-02` |
+| status | VARCHAR | no | pending/done/failed/partial | `done` |
+| rows_fetched | INTEGER | yes | actual | `39626` |
+| rows_expected | INTEGER | yes | site total, null if none | `39626` |
+| fetched_at | TIMESTAMP | no | PK part, UTC | `2026-09-23T06:00:00Z` |
+| error | VARCHAR | yes | | `null` |
+- PK `(source,table_name,partition_key,fetched_at)`. Done rule: `done` only when site reports a total and rows_fetched==rows_expected (e.g. merolagani "Showing 1-500 of N"); sources with no total (sharehub candles) use `done`+rows_fetched with null expected; mismatch→`partial`.
+## Open decisions (deferred)
+- Corporate-action dedup across yonepse/merolagani/sharesansar needs an ID scheme; proposed PK may collide on re-opened issues. Low priority, deferred.
