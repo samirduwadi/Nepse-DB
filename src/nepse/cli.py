@@ -23,7 +23,7 @@ os.environ.setdefault("POLARS_MAX_THREADS", str(config.POLARS_MAX_THREADS))
 import polars as pl  # noqa: E402
 
 from nepse import ingest_log, schema, storage  # noqa: E402
-from nepse.sources import archives  # noqa: E402
+from nepse.sources import archives, merolagani_counts, viking  # noqa: E402
 
 try:
     pl.thread_pool_size(config.POLARS_MAX_THREADS)
@@ -34,18 +34,28 @@ except Exception:  # pragma: no cover - old polars without the knob
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="nepse")
     sub = p.add_subparsers(dest="cmd", required=True)
-    la = sub.add_parser("load-archives", help="Load HF/AKT8 floorsheet archives")
-    la.add_argument("--source", choices=["hf", "akt8"], required=True)
+    la = sub.add_parser("load-archives", help="Load HF/AKT8/viking floorsheet archives")
+    la.add_argument("--source", choices=["hf", "akt8", "viking"], required=True)
     la.add_argument("--from", dest="from_date", default=None, help="Start date YYYY-MM-DD")
     la.add_argument("--to", dest="to_date", default=None, help="End date YYYY-MM-DD")
     la.add_argument("--hf-dir", default=None)
     la.add_argument("--akt8-dir", default=None)
+    la.add_argument("--viking-zip", default=None)
     la.add_argument("--reload", action="store_true", help="Reprocess already-logged days")
     la.add_argument(
         "--workers",
         type=int,
         default=config.DEFAULT_WORKERS,
         help=f"Process-pool workers, 1-{config.MAX_WORKERS} (default {config.DEFAULT_WORKERS})",
+    )
+    fc = sub.add_parser("fetch-counts", help="Fetch Merolagani reported totals per day")
+    fc.add_argument("--source", choices=["merolagani"], required=True)
+    fc.add_argument("--from", dest="from_date", default=None, help="Start date YYYY-MM-DD")
+    fc.add_argument("--to", dest="to_date", default=None, help="End date YYYY-MM-DD")
+    fc.add_argument("--viking-zip", default=None)
+    fc.add_argument(
+        "--workers", type=int, default=4,
+        help="Fetch threads, 1-8 (default 4); each waits >=1.0 s between requests",
     )
     sub.add_parser("status", help="Show ingest log + clean row counts")
     return p.parse_args(argv)
@@ -59,11 +69,22 @@ def _day_files(source: str, hf_dir: Path, akt8_dir: Path) -> list[tuple[str, Pat
             key = path.name[: -len(".csv.gz")]
             if config.HF_START <= key <= config.HF_END:
                 out.append((key, path))
-    else:
+    elif source == "akt8":
         for path in sorted(akt8_dir.glob("*/*.parquet")):
             key = path.stem
             if key >= config.AKT8_START:
                 out.append((key, path))
+    return out
+
+
+def _viking_files(zip_path: Path) -> list[tuple[str, str]]:
+    """Sorted (date_key, member) for the viking load window + HF-skipped days."""
+    members = viking.day_members(zip_path)
+    out = [
+        (key, member)
+        for key, member in sorted(members.items())
+        if config.VIKING_START <= key <= config.VIKING_END or key in config.VIKING_EXTRA_DAYS
+    ]
     return out
 
 
@@ -82,13 +103,13 @@ def _broker_counts(pairs: pl.DataFrame) -> list[tuple[int, str, int]]:
     return [(b, n, c) for b, n, c in counts.iter_rows()]
 
 
-def _process_day(job: tuple[str, str, str, str, str, str]) -> dict:
+def _process_day(job: tuple[str, str, str, str, str, str, str | None]) -> dict:
     """Load, validate and write ONE day. Never touches ingest_log.
 
     Returns a small dict; the main process writes the log row from it, so a
     day is logged ``done`` only after its file exists on disk.
     """
-    source, path_str, key, ingested_at_iso, clean_dir, rejects_dir = job
+    source, path_str, key, ingested_at_iso, clean_dir, rejects_dir, extra = job
     # Explicit dirs: 'spawn' workers re-import this module, so in-process
     # monkeypatches of config (tests) would otherwise not reach them.
     config.CLEAN_DIR = Path(clean_dir)
@@ -102,12 +123,19 @@ def _process_day(job: tuple[str, str, str, str, str, str]) -> dict:
         if source == "hf":
             expected, day, strategy = archives.load_hf_day(path_str, ingested_at)
             broker_counts: list[tuple[int, str, int]] = []
+            check_id_date = False
+        elif source == "viking":
+            expected, day = viking.load_viking_day(path_str, extra, key, ingested_at)
+            strategy = None
+            broker_counts = []
+            check_id_date = True
         else:
             expected, day, brokers = archives.load_akt8_day(path_str, ingested_at)
             strategy = None
             broker_counts = _broker_counts(brokers)
+            check_id_date = False
         file_date = dt.date.fromisoformat(key)
-        ok, bad = schema.validate_floorsheet(day, file_date)
+        ok, bad = schema.validate_floorsheet(day, file_date, check_id_date=check_id_date)
         storage.write_rejects(bad, "floorsheet", key)
         storage.write_clean_day(ok, "floorsheet", file_date.year, key, pk=["contract_id"])
         return {
@@ -138,8 +166,19 @@ def cmd_load_archives(args: argparse.Namespace) -> None:
         raise SystemExit(f"--workers must be 1-{config.MAX_WORKERS}")
     hf_dir = Path(args.hf_dir or os.environ.get("NEPSE_HF_DIR", config.HF_DIR))
     akt8_dir = Path(args.akt8_dir or os.environ.get("NEPSE_AKT8_DIR", config.AKT8_DIR))
-    source_name = archives.HF_SOURCE if args.source == "hf" else archives.AKT8_SOURCE
-    files = _day_files(args.source, hf_dir, akt8_dir)
+    if args.source == "hf":
+        source_name = archives.HF_SOURCE
+    elif args.source == "akt8":
+        source_name = archives.AKT8_SOURCE
+    else:
+        source_name = viking.VIKING_SOURCE
+    if args.source == "viking":
+        zip_path = Path(args.viking_zip or os.environ.get("NEPSE_VIKING_ZIP", config.VIKING_ZIP))
+        members = dict(_viking_files(zip_path))
+        files = [(k, zip_path) for k in members]
+    else:
+        members = {}
+        files = _day_files(args.source, hf_dir, akt8_dir)
     if args.from_date:
         files = [(k, p) for k, p in files if k >= args.from_date]
     if args.to_date:
@@ -156,6 +195,18 @@ def cmd_load_archives(args: argparse.Namespace) -> None:
             else:
                 keep.append((key, path))
         files = keep
+
+    if args.source == "viking":
+        # Never overwrite a day already loaded from a complete source: a
+        # `done` row from hf/akt8 wins over viking, even with --reload.
+        complete = ingest_log.done_keys_from_others(source_name, "floorsheet")
+        skipped = [k for k, _ in files if k in complete]
+        files = [(k, p) for k, p in files if k not in complete]
+        for key in skipped:
+            print(f"  {key}: skipped (already loaded from a complete source)")
+        counts = merolagani_counts.expected_for()
+    else:
+        counts = {}
 
     logged = set() if args.reload else ingest_log.logged_keys(source_name, "floorsheet")
     files = [(k, p) for k, p in files if k not in logged]
@@ -174,7 +225,9 @@ def cmd_load_archives(args: argparse.Namespace) -> None:
         print(f"  {key}: skipped ({config.HF_ROUNDED_REASON})")
 
     jobs = [
-        (args.source, str(p), k, ingested_at.isoformat(), str(config.CLEAN_DIR), str(config.REJECTS_DIR))
+        (args.source, str(p), k, ingested_at.isoformat(),
+         str(config.CLEAN_DIR), str(config.REJECTS_DIR),
+         members.get(k) if args.source == "viking" else None)
         for k, p in files
     ]
     if args.workers == 1:
@@ -201,11 +254,20 @@ def cmd_load_archives(args: argparse.Namespace) -> None:
             )
             print(f"  {res['key']}: FAILED ({res['error']})")
             continue
+        if args.source == "viking":
+            # rows_expected = Merolagani's reported N from the counts cache.
+            exp = counts.get(dt.date.fromisoformat(res["key"]))
+            if exp is None:
+                status = "partial"
+                exp_error = merolagani_counts.cached_error(dt.date.fromisoformat(res["key"])) or "N unavailable"
+            else:
+                status, exp_error = ingest_log.status_for(res["n_ok"], exp), None
+        else:
+            exp, status, exp_error = res["expected"], ingest_log.status_for(res["n_ok"], res["expected"]), None
         ingest_log.append(
-            source_name, "floorsheet", res["key"],
-            ingest_log.status_for(res["n_ok"], res["expected"]),
-            rows_fetched=res["n_ok"], rows_expected=res["expected"],
-            fetched_at=ingested_at,
+            source_name, "floorsheet", res["key"], status,
+            rows_fetched=res["n_ok"], rows_expected=exp,
+            error=exp_error, fetched_at=ingested_at,
         )
         if res["strategy"] is not None:
             strategies[res["strategy"]] = strategies.get(res["strategy"], 0) + 1
@@ -272,10 +334,27 @@ def cmd_status() -> None:
         print(f"{table_dir.name}: {rows} rows in {len(files)} file(s)")
 
 
+def cmd_fetch_counts(args: argparse.Namespace) -> None:
+    """Fetch Merolagani reported totals for viking days missing from the cache."""
+    workers = args.workers
+    if not 1 <= workers <= 8:
+        raise SystemExit("--workers must be 1-8")
+    zip_path = Path(args.viking_zip or os.environ.get("NEPSE_VIKING_ZIP", config.VIKING_ZIP))
+    days = [dt.date.fromisoformat(k) for k, _ in _viking_files(zip_path)]
+    if args.from_date:
+        days = [d for d in days if d.isoformat() >= args.from_date]
+    if args.to_date:
+        days = [d for d in days if d.isoformat() <= args.to_date]
+    stats = merolagani_counts.fetch_counts(sorted(days), workers=workers)
+    print(f"fetch-counts: ok={stats['ok']} failed={stats['failed']}")
+
+
 def main(argv: list[str] | None = None) -> None:
     args = _parse_args(argv)
     if args.cmd == "load-archives":
         cmd_load_archives(args)
+    elif args.cmd == "fetch-counts":
+        cmd_fetch_counts(args)
     elif args.cmd == "status":
         cmd_status()
 

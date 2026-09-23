@@ -10,6 +10,7 @@ dependencies = [
   "pyarrow",
   "nepali-datetime",
   "pytest",
+  "beautifulsoup4",
 ]
 
 [project.scripts]

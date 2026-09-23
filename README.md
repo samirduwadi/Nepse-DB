@@ -21,14 +21,21 @@ venv stays at `$HOME/.venvs/nepse` (Linux filesystem).
 uv run pytest
 uv run nepse load-archives --source akt8 [--from YYYY-MM-DD --to YYYY-MM-DD] [--akt8-dir PATH] [--reload] [--workers 2]
 uv run nepse load-archives --source hf [--hf-dir PATH] [--reload] [--workers 2]
+uv run nepse load-archives --source viking --from 2014-05-05 --to 2023-12-31 [--viking-zip PATH] [--reload] [--workers 2]
+uv run nepse fetch-counts --source merolagani --from 2014-05-05 --to 2024-08-01
 uv run nepse status
 ```
 
-Archive dirs default to `archives/hf` and `archives/akt8`; env vars
-`NEPSE_HF_DIR` / `NEPSE_AKT8_DIR` or the flags above override them.
+Archive dirs default to `archives/hf` and `archives/akt8`, and the viking zip
+to `archives/viking303/nepse-historical-floorsheet.zip`; env vars
+`NEPSE_HF_DIR` / `NEPSE_AKT8_DIR` / `NEPSE_VIKING_ZIP` or the flags above
+override them.
 `--workers` is 1–4 (default 2): each worker handles one whole day, and only
 the main process appends ingest_log rows. Workers use spawn (fork deadlocks
 after polars' thread pool exists), with `POLARS_MAX_THREADS=2` each.
+Viking days never overwrite a day already `done` from hf/akt8, and their
+`rows_expected` (Merolagani's reported N) comes from `fetch-counts`, cached
+in `data/raw/merolagani/floorsheet_counts.parquet` (1 request / 2 s).
 
 Memory note: the WSL VM has 7.7 GB RAM. The loader streams one day at a
 time (one clean file per day, nothing held across days) with

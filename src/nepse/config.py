@@ -31,6 +31,27 @@ HF_START = "2024-01-02"
 HF_END = "2024-12-31"
 AKT8_START = "2025-01-01"
 
+# Viking303 Kaggle archive (Merolagani scrape, CC0) for the 2014-2023 backfill.
+VIKING_ZIP = Path(
+    os.environ.get(
+        "NEPSE_VIKING_ZIP",
+        PROJECT_ROOT / "archives" / "viking303" / "nepse-historical-floorsheet.zip",
+    )
+)
+VIKING_START = "2014-05-05"
+VIKING_END = "2023-12-31"
+# HF-skipped days (rounded rates) that viking covers instead.
+VIKING_EXTRA_DAYS = ("2024-07-29", "2024-08-01")
+
+# Cached Merolagani reported totals per day (gap logging for viking days).
+ML_COUNTS_PATH = Path(
+    os.environ.get(
+        "NEPSE_ML_COUNTS",
+        PROJECT_ROOT / "data" / "raw" / "merolagani" / "floorsheet_counts.parquet",
+    )
+)
+# One count request per day, single-threaded (Merolagani flagged heavy testers).
+ML_COUNT_DELAY = 2.0
 # Resource caps (STEP0_FIX: the WSL VM has 7.7 GB RAM and an all-in-memory
 # load crashed it; the pipeline streams one day at a time under these caps).
 POLARS_MAX_THREADS = int(os.environ.get("NEPSE_POLARS_THREADS", "2"))

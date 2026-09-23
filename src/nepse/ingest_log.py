@@ -94,3 +94,17 @@ def logged_keys(source: str, table_name: str) -> set[str]:
             "partition_key"
         ].to_list()
     )
+
+
+def done_keys_from_others(source: str, table_name: str) -> set[str]:
+    """Keys with a `done` row from a *different* source (complete beats placeholder)."""
+    log = read_all()
+    if log.is_empty():
+        return set()
+    return set(
+        log.filter(
+            (pl.col("table_name") == table_name)
+            & (pl.col("status") == "done")
+            & (pl.col("source") != source)
+        )["partition_key"].to_list()
+    )

@@ -64,13 +64,19 @@ def utcnow() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc)
 
 
-def validate_floorsheet(df: pl.DataFrame, file_date: dt.date) -> tuple[pl.DataFrame, pl.DataFrame]:
+def validate_floorsheet(
+    df: pl.DataFrame, file_date: dt.date, *, check_id_date: bool = False
+) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Split canonical floorsheet rows into (ok, rejects).
 
     Rejects carry a ``reason`` column. Checks follow SCHEMA.md exactly:
     qty > 0 whole, rate > 0, amount > 0, amount tolerance, no dup
     contract_id, trade_date matches the file date. Null/empty contract ids,
     null brokers and blank symbols are also rejected.
+    With ``check_id_date`` (viking source), a contract_id starting with 8
+    digits must start with the file date's YYYYMMDD; otherwise the row is
+    rejected as ``contract_id date mismatch``. IDs with no date prefix are
+    exempt.
     """
     if df.is_empty():
         return EMPTY_FLOORSHEET.clone(), _rejects(df, "empty file", file_date)
@@ -104,6 +110,12 @@ def validate_floorsheet(df: pl.DataFrame, file_date: dt.date) -> tuple[pl.DataFr
         .then(pl.lit("amount mismatch"))
         .when(pl.col("trade_date") != pl.lit(file_date))
         .then(pl.lit("trade_date mismatch"))
+        .when(
+            pl.lit(check_id_date)
+            & pl.col("contract_id").str.contains(r"^\d{8}")
+            & (pl.col("contract_id").str.slice(0, 8) != pl.lit(file_date.strftime("%Y%m%d")))
+        )
+        .then(pl.lit("contract_id date mismatch"))
         .when(pl.col("contract_id").is_first_distinct().not_())
         .then(pl.lit("duplicate contract_id"))
         .otherwise(pl.lit(None, dtype=pl.String))
