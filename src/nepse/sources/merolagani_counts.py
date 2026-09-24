@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import datetime as dt
+import os
 import re
 import threading
 import time
@@ -23,7 +24,9 @@ from bs4 import BeautifulSoup
 from nepse import config, schema
 
 TABLE = "merolagani"
-URL = "https://merolagani.com/Floorsheet.aspx"
+# aichart.merolagani.com serves the same backend and stayed up during the
+# 2026-09-24 main-domain outage; override with NEPSE_ML_URL if needed.
+URL = os.environ.get("NEPSE_ML_URL", "https://aichart.merolagani.com/Floorsheet.aspx")
 EVENT_TARGET = "ctl00$ContentPlaceHolder1$lbtnSearchFloorsheet"
 DATE_FIELD = "ctl00$ContentPlaceHolder1$txtFloorsheetDateFilter"
 
@@ -232,7 +235,7 @@ def fetch_counts(days: list[dt.date], *, workers: int = 4) -> dict[str, int]:
                         stats["failed"] += 1
                         streak += 1
                         print(f"  {day}: FAILED ({error})", flush=True)
-                        if _is_throttle(error) and cap > 1:
+                        if is_throttle_error(error) and cap > 1:
                             cap = max(1, cap // 2)
                             print(f"  throttled; halving workers to {cap}", flush=True)
                     else:
@@ -264,7 +267,8 @@ def fetch_counts(days: list[dt.date], *, workers: int = 4) -> dict[str, int]:
     return stats
 
 
-def _is_throttle(error: str | None) -> bool:
+def is_throttle_error(error: str | None) -> bool:
+    """True for back-off signals: 403/429/timeouts/connection errors."""
     return error is not None and any(
         mark in error for mark in ("403", "429", "Timeout", "Connect", "PoolTimeout")
     )
