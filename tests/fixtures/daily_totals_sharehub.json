@@ -1,0 +1,17 @@
+{
+ "success": true,
+ "code": null,
+ "message": null,
+ "data": {
+  "totalAmount": 3062337799.24,
+  "totalQty": 6417267,
+  "totalTrades": 35648,
+  "pageIndex": 1,
+  "totalPages": 357,
+  "totalItems": 35648,
+  "pageSize": 100,
+  "content": [],
+  "hasPrevious": false,
+  "hasNext": true
+ }
+}
