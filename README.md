@@ -23,6 +23,7 @@ uv run nepse load-archives --source akt8 [--from YYYY-MM-DD --to YYYY-MM-DD] [--
 uv run nepse load-archives --source hf [--hf-dir PATH] [--reload] [--workers 2]
 uv run nepse load-archives --source viking --from 2014-05-05 --to 2023-12-31 [--viking-zip PATH] [--reload] [--workers 2]
 uv run nepse fetch-counts --source merolagani --from 2014-05-05 --to 2024-08-01
+uv run nepse fetch-floorsheet --source merolagani --days-from-gap 2.0 --exclude 2022-01-25:2023-12-31 --workers 8
 uv run nepse status
 ```
 

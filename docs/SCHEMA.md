@@ -181,5 +181,16 @@ Raw stays source-shaped at `data/raw/<source>/<table>/<key>.parquet`; clean is o
 | fetched_at | TIMESTAMP | no | PK part, UTC | `2026-09-23T06:00:00Z` |
 | error | VARCHAR | yes | | `null` |
 - PK `(source,table_name,partition_key,fetched_at)`. Done rule: `done` only when site reports a total and rows_fetched==rows_expected (e.g. merolagani "Showing 1-500 of N"); sources with no total (sharehub candles) use `done`+rows_fetched with null expected; mismatch→`partial`.
+## 11. floorsheet_daily_totals — each source's reported daily totals; grain: one row per (source, day)
+| name | type | null | description | example |
+|---|---|---|---|---|
+| source | VARCHAR | no | PK part: `merolagani`, `sharehub` or `nepsetrading` | `sharehub` |
+| trade_date | DATE | no | PK part | `2024-10-15` |
+| trades | INTEGER | no | reported number of transactions (0 on no-trade days) | `35648` |
+| quantity | BIGINT | no | reported total quantity | `6417267` |
+| amount | DECIMAL(18,2) | no | reported total amount | `3062337799.24` |
+| fetched_at | TIMESTAMP | no | UTC | `2026-09-24T06:00:00Z` |
+- PK `(source,trade_date)`. Stored at `data/clean/floorsheet_daily_totals/<source>.parquet` (one file per source, rewritten atomically after each batch).
+- Map: merolagani `Total Quantity/Total Amount/of N records`→row; sharehub page 1 `totalTrades/totalQty/totalAmount`→row; nepsetrading page 0 `total/totalQty/totalAmount`→row.
 ## Open decisions (deferred)
 - Corporate-action dedup across yonepse/merolagani/sharesansar needs an ID scheme; proposed PK may collide on re-opened issues. Low priority, deferred.

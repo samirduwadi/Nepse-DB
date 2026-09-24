@@ -67,6 +67,7 @@ Status: **Step 0 done (2026-09-23). Floorsheet 2024 → today is loaded locally.
 - (none open)
 
 ## Decisions log
+- 2026-09-24: OHLCV plan approved. Unadjusted: ShareHub price-history (primary, 2012+), GitHub Aabishkar2 CSVs (1995–2011 and backup), and OHLCV derived from the floorsheet (2014+; OHLC from lots of 10 or more shares, since official OHLC excludes odd lots; fills delisted symbols). Adjusted: nepsetrading's adjusted series stored now for cross-checking; our own adjusted prices are computed from corporate actions in the fundamentals step.
 - 2026-09-23: the viking303 gap (about 0.1–1% of rows per day, 2014-05 → 2022-01) is accepted. Optional later: check whether ShareHub's API or Nepse Signal could fill it.
 - 2026-09-23: `eps_ttm` (NepseAlpha, true TTM) is stored separately from `eps_annualized` (run-rate).
 - 2026-09-24: dealer trades are kept: floorsheet/brokers broker ids are VARCHAR, dealer codes (e.g. `D01`) stored as text, 37,705 rejected rows recovered.
