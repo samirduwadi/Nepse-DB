@@ -95,10 +95,22 @@ def last_merge_time(key: str) -> dt.datetime | None:
     return sub.get_column("fetched_at").max()
 
 
+def _comparable(df: pl.DataFrame) -> pl.DataFrame:
+    """Cast compare columns to common dtypes (old clean files store Int brokers)."""
+    if df.is_empty():
+        return df
+    return df.with_columns(
+        pl.col("buyer_broker").cast(pl.String),
+        pl.col("seller_broker").cast(pl.String),
+        pl.col("quantity").cast(pl.Float64),
+    )
+
+
 def _field_mismatches(acc: pl.DataFrame, new: pl.DataFrame) -> dict[str, int]:
     out = {c: 0 for c in COMPARE_COLS}
     if acc.is_empty() or new.is_empty():
         return out
+    acc, new = _comparable(acc), _comparable(new)
     a_ids = set(acc.get_column("contract_id").to_list())
     n_ids = set(new.get_column("contract_id").to_list())
     overlap = a_ids & n_ids
@@ -192,6 +204,12 @@ def merge_one(
         contributors = _contributors(base)
         day_max = max([PRIORITY.get(s, 0) for s in contributors], default=0)
         acc = _as_float_qty(base)
+        if not acc.is_empty():
+            # Old clean files store Int brokers; merges work in text.
+            acc = acc.with_columns(
+                pl.col("buyer_broker").cast(pl.String),
+                pl.col("seller_broker").cast(pl.String),
+            )
         mism: dict[str, int] = {c: 0 for c in COMPARE_COLS}
         added: dict[str, int] = {}
         notes: list[str] = []
