@@ -1,0 +1,32 @@
+{
+ "success": true,
+ "code": "SUCCESS",
+ "data": {
+  "pageIndex": 2,
+  "totalPages": 2,
+  "totalItems": 2,
+  "pageSize": 100,
+  "content": [
+   {
+    "symbol": "NABIL",
+    "id": 2,
+    "open": 2.0,
+    "high": 3.0,
+    "low": 1.5,
+    "close": 2.5,
+    "volume": 20,
+    "turnover": 50.0,
+    "transactions": 3,
+    "change": 1.0,
+    "changePercent": 2.0,
+    "averageTradedPrice": 2.5,
+    "fiftyTwoWeekHigh": 0,
+    "fiftyTwoWeekLow": 0,
+    "date": "2026-09-22",
+    "iconUrl": "i.png"
+   }
+  ],
+  "hasPrevious": true,
+  "hasNext": false
+ }
+}
