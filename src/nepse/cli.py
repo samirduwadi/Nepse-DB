@@ -109,6 +109,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     rp.add_argument("--to", dest="to_date", default=None, help="End date YYYY-MM-DD")
     rp.add_argument("--force", action="append", default=[],
                     help="Bypass content check for DATE (YYYY-MM-DD, owner override); repeatable")
+    bo = sub.add_parser("build-ohlcv", help="Build floorsheet OHLCV + merged ohlcv_daily")
+    bo.add_argument("--symbols", default=None, help="Comma-separated symbols (default: all)")
+    bo.add_argument("--years", default=None, help="Comma-separated years (default: all)")
     rp.add_argument(
         "--workers",
         type=int,
@@ -789,6 +792,30 @@ def _replace_2024_day(job: tuple[str, bool, str, str, str]) -> dict:
     )
 
 
+def cmd_build_ohlcv(args: argparse.Namespace) -> None:
+    """Floorsheet-derived OHLCV per year, then priority merge per symbol."""
+    from nepse import ohlcv as ohl
+
+    years = ([int(y) for y in args.years.split(",") if y.strip()] if args.years else None)
+    symbols_list = ([s.strip().upper() for s in args.symbols.split(",") if s.strip()]
+                    if args.symbols else None)
+    ingested_at = schema.utcnow()
+    if years is None:
+        fdir = config.CLEAN_DIR / "floorsheet"
+        years = sorted(int(p.name.split("=")[1]) for p in fdir.glob("year=*")) if fdir.exists() else []
+    for y in years:
+        stats = ohl.build_floorsheet_year(y, ingested_at)
+        print(f"  floorsheet {y}: {stats['days']} days -> {stats['rows']} rows", flush=True)
+    if symbols_list is None:
+        symbols_list = ohl.all_price_symbols()
+    print(f"ohlcv: {len(symbols_list)} symbol(s)", flush=True)
+    counts = ohl.build_symbols(symbols_list, ingested_at)
+    for y in sorted(counts):
+        print(f"  daily {y}: {counts[y]} rows", flush=True)
+    n_adj = ohl.build_adjusted_ref(symbols_list, ingested_at)
+    print(f"adjusted_ref: {n_adj} rows")
+
+
 def cmd_seed_history() -> None:
     from nepse import symbols as sym
 
@@ -826,6 +853,8 @@ def main(argv: list[str] | None = None) -> None:
         cmd_seed_history()
     elif args.cmd == "replace-2024":
         cmd_replace_2024(args)
+    elif args.cmd == "build-ohlcv":
+        cmd_build_ohlcv(args)
     elif args.cmd == "status":
         cmd_status()
 
