@@ -1,0 +1,17 @@
+{
+ "success": true,
+ "code": null,
+ "message": null,
+ "data": {
+  "totalAmount": 0,
+  "totalQty": 0,
+  "totalTrades": 0,
+  "pageIndex": 1,
+  "totalPages": 0,
+  "totalItems": 0,
+  "pageSize": 100,
+  "content": [],
+  "hasPrevious": false,
+  "hasNext": false
+ }
+}

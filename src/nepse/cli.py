@@ -25,7 +25,6 @@ import polars as pl  # noqa: E402
 from nepse import ingest_log, schema, storage  # noqa: E402
 from nepse.sources import (  # noqa: E402
     archives,
-    chukul_merge,
     merolagani_counts,
     merolagani_floorsheet,
     viking,
@@ -76,6 +75,17 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     mc.add_argument("--from", dest="from_date", default=None, help="Start date YYYY-MM-DD")
     mc.add_argument("--to", dest="to_date", default=None, help="End date YYYY-MM-DD")
     mc.add_argument(
+        "--workers",
+        type=int,
+        default=config.DEFAULT_WORKERS,
+        help=f"Process-pool workers, 1-{config.MAX_WORKERS} (default {config.DEFAULT_WORKERS})",
+    )
+    mr = sub.add_parser("merge-raw", help="Merge raw floorsheet sources into clean days")
+    mr.add_argument("--sources", default="chukul,sharehub",
+                    help="Comma-separated raw sources (default chukul,sharehub)")
+    mr.add_argument("--from", dest="from_date", default=None, help="Start date YYYY-MM-DD")
+    mr.add_argument("--to", dest="to_date", default=None, help="End date YYYY-MM-DD")
+    mr.add_argument(
         "--workers",
         type=int,
         default=config.DEFAULT_WORKERS,
@@ -517,49 +527,54 @@ def cmd_fetch_floorsheet(args: argparse.Namespace) -> None:
           f"value_mismatches={mism_total}")
 
 
-def _merge_chukul_day(job: tuple[str, int | None, str, str, str, str]) -> dict:
-    """Merge ONE Chukul day in a pool worker. Never touches ingest_log."""
-    from nepse.sources import chukul_merge as cm
+def _merge_raw_day(job: tuple[str, list[str], dict, int | None, str, str, str]) -> dict:
+    """Merge ONE day in a pool worker. Never touches ingest_log."""
+    from nepse.sources import merge_raw as mr
 
-    key, n_exp, manifest_status, ingested_at_iso, clean_dir, rejects_dir = job
-    return cm.merge_one(
-        key, n_exp, manifest_status, dt.datetime.fromisoformat(ingested_at_iso),
+    key, sources, fresh, n_exp, ingested_at_iso, clean_dir, rejects_dir = job
+    return mr.merge_one(
+        key, fresh, n_exp, dt.datetime.fromisoformat(ingested_at_iso),
         clean_dir=clean_dir, rejects_dir=rejects_dir,
     )
 
 
-def cmd_merge_chukul(args: argparse.Namespace) -> None:
-    """Union Chukul raw days with current clean (viking) days on contract_id."""
+def cmd_merge_raw(args: argparse.Namespace) -> None:
+    """Union raw floorsheet sources with current clean days on contract_id."""
+    from nepse.sources import merge_raw as mr
+
+    sources = [s.strip() for s in args.sources.split(",") if s.strip()]
+    unknown = [s for s in sources if s not in mr.MERGE_SOURCES]
+    if not sources or unknown:
+        raise SystemExit(f"--sources must be a subset of {list(mr.MERGE_SOURCES)}")
     if not 1 <= args.workers <= config.MAX_WORKERS:
         raise SystemExit(f"--workers must be 1-{config.MAX_WORKERS}")
-    scope = chukul_merge.merge_candidates(args.from_date, args.to_date)
-    print(f"chukul merge: {len(scope)} day(s) (workers={args.workers})")
+    scope = mr.merge_candidates(sources, args.from_date, args.to_date)
+    print(f"merge-raw [{','.join(sources)}]: {len(scope)} day(s) (workers={args.workers})")
     if not scope:
         return
     ingested_at = schema.utcnow()
     jobs = [
-        (c["key"], c["n_expected"], c["manifest_status"], ingested_at.isoformat(),
+        (c["key"], sources, c["fresh"], c["n_expected"], ingested_at.isoformat(),
          str(config.CLEAN_DIR), str(config.REJECTS_DIR))
         for c in scope
     ]
     if args.workers == 1:
-        results = [_merge_chukul_day(job) for job in jobs]
+        results = [_merge_raw_day(job) for job in jobs]
     else:
         # 'spawn', never 'fork': see cmd_load_archives.
         ctx = mp.get_context("spawn")
         with concurrent.futures.ProcessPoolExecutor(
             max_workers=args.workers, mp_context=ctx
         ) as pool:
-            results = list(pool.map(_merge_chukul_day, jobs))
+            results = list(pool.map(_merge_raw_day, jobs))
     try:
-        stats = {"merged": 0, "kept_viking": 0, "skipped": 0, "failed": 0}
-        mism_total = 0
-        viking_only_total = 0
+        stats = {"merged": 0, "skipped": 0, "failed": 0}
+        mism_total: dict[str, int] = {}
         for res in results:
             if res["failed"]:
                 stats["failed"] += 1
                 ingest_log.append(
-                    chukul_merge.MERGED_SOURCE, "floorsheet", res["key"], "failed",
+                    "+".join(sources), "floorsheet", res["key"], "failed",
                     rows_fetched=0, rows_expected=res["n_exp"],
                     error=res["error"], fetched_at=ingested_at,
                 )
@@ -569,12 +584,9 @@ def cmd_merge_chukul(args: argparse.Namespace) -> None:
                 stats["skipped"] += 1
                 print(f"  {res['key']}: skipped ({res['reason']})", flush=True)
                 continue
-            mism_total += res["mism"]
-            viking_only_total += res["viking_only"]
-            if res["reason"] == "chukul empty, kept viking303":
-                stats["kept_viking"] += 1
-            else:
-                stats["merged"] += 1
+            stats["merged"] += 1
+            for col, n in res["mism"].items():
+                mism_total[col] = mism_total.get(col, 0) + n
             ingest_log.append(
                 res["source"], "floorsheet", res["key"],
                 ingest_log.status_for_at_least(res["n_ok"], res["n_exp"]),
@@ -582,11 +594,9 @@ def cmd_merge_chukul(args: argparse.Namespace) -> None:
                 error=res["error"], fetched_at=ingested_at,
             )
             print(f"  {res['key']}: N={res['n_exp']} -> "
-                  f"{res['n_ok']} rows, {res['n_bad']} rejects, "
-                  f"{res['mism']} mismatches, {res['viking_only']} viking-only",
-                  flush=True)
-        print(f"merge done: {stats} value_mismatches={mism_total} "
-              f"viking_only_kept={viking_only_total}")
+                  f"{res['n_ok']} rows [{res['source']}], {res['n_bad']} rejects, "
+                  f"mism={res['mism']} added={res['added']}", flush=True)
+        print(f"merge done: {stats} mismatches_by_field={mism_total}")
     finally:
         ingest_log.flush()
 
@@ -608,7 +618,10 @@ def main(argv: list[str] | None = None) -> None:
     elif args.cmd == "fetch-floorsheet":
         cmd_fetch_floorsheet(args)
     elif args.cmd == "merge-chukul":
-        cmd_merge_chukul(args)
+        args.sources = "chukul"  # alias for merge-raw --sources chukul
+        cmd_merge_raw(args)
+    elif args.cmd == "merge-raw":
+        cmd_merge_raw(args)
     elif args.cmd == "compact-log":
         cmd_compact_log()
     elif args.cmd == "status":

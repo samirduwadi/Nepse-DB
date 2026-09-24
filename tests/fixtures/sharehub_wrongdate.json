@@ -1,0 +1,63 @@
+{
+ "success": true,
+ "code": null,
+ "message": null,
+ "data": {
+  "totalAmount": 14100.0,
+  "totalQty": 30,
+  "totalTrades": 3,
+  "pageIndex": 1,
+  "totalPages": 1,
+  "totalItems": 3,
+  "pageSize": 100,
+  "content": [
+   {
+    "symbol": "BHPL",
+    "name": "Barahi Hydropower Public Limited",
+    "buyerMemberId": "35",
+    "sellerMemberId": "57",
+    "contractId": 2023080201017191,
+    "iconUrl": "sharehub/images/2024/09/09/055048-bhpl-logo.png",
+    "contractQuantity": 10,
+    "contractRate": 470,
+    "contractAmount": 4700,
+    "businessDate": "2023-08-02T00:00:00Z",
+    "buyerBrokerName": "Kohinoor Investment & Securities Pvt. Ltd.",
+    "sellerBrokerName": "Aryatara Investment & Securities",
+    "tradeTime": "2023-08-02T14:59:59.995931Z"
+   },
+   {
+    "symbol": "NGPL",
+    "name": "Ngadi Group Power Ltd.",
+    "buyerMemberId": "17",
+    "sellerMemberId": "21",
+    "contractId": 2023080204008278,
+    "iconUrl": "sharehub/icons/2024/01/12/090043-ngpl.png",
+    "contractQuantity": 400,
+    "contractRate": 226.8,
+    "contractAmount": 90720,
+    "businessDate": "2023-08-02T00:00:00Z",
+    "buyerBrokerName": "ABC Securities Private Limited",
+    "sellerBrokerName": "Midas Stock Broking Company Private Limited",
+    "tradeTime": "2023-08-02T14:59:59.946955Z"
+   },
+   {
+    "symbol": "ANLB",
+    "name": "Aatmanirbhar Laghubitta Bittiya Sanstha Limited",
+    "buyerMemberId": "46",
+    "sellerMemberId": "57",
+    "contractId": 2023080201017190,
+    "iconUrl": "sharehub/images/2024/09/06/080946-anlb-logo.png",
+    "contractQuantity": 10,
+    "contractRate": 2228,
+    "contractAmount": 22280,
+    "businessDate": "2023-08-03T00:00:00Z",
+    "buyerBrokerName": "Kalika Securities Pvt. Ltd.",
+    "sellerBrokerName": "Aryatara Investment & Securities",
+    "tradeTime": "2023-08-02T14:59:59.935801Z"
+   }
+  ],
+  "hasPrevious": false,
+  "hasNext": false
+ }
+}
