@@ -104,6 +104,15 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=f"Process-pool workers, 1-{config.MAX_WORKERS} (default {config.DEFAULT_WORKERS})",
     )
     sub.add_parser("seed-history", help="Build symbol_history from source agreement")
+    rp = sub.add_parser("replace-2024", help="Replace HF 2024 days with real-ID sources")
+    rp.add_argument("--from", dest="from_date", default=None, help="Start date YYYY-MM-DD")
+    rp.add_argument("--to", dest="to_date", default=None, help="End date YYYY-MM-DD")
+    rp.add_argument(
+        "--workers",
+        type=int,
+        default=config.DEFAULT_WORKERS,
+        help=f"Process-pool workers, 1-{config.MAX_WORKERS} (default {config.DEFAULT_WORKERS})",
+    )
     sub.add_parser("status", help="Show ingest log + clean row counts")
     return p.parse_args(argv)
 
@@ -681,6 +690,72 @@ def convert_brokers_table() -> bool:
     return conv.convert_brokers(schema.utcnow())
 
 
+def cmd_replace_2024(args: argparse.Namespace) -> None:
+    """Replace-not-union for 2024: real-ID winner or keep HF."""
+    from nepse.sources import replace_2024 as r24
+
+    if not 1 <= args.workers <= config.MAX_WORKERS:
+        raise SystemExit(f"--workers must be 1-{config.MAX_WORKERS}")
+    scope = r24.candidates(args.from_date, args.to_date)
+    print(f"replace-2024: {len(scope)} day(s) (workers={args.workers})")
+    if not scope:
+        return
+    ingested_at = schema.utcnow()
+    jobs = [(c["key"], ingested_at.isoformat(),
+             str(config.CLEAN_DIR), str(config.REJECTS_DIR)) for c in scope]
+    if args.workers == 1:
+        results = [_replace_2024_day(job) for job in jobs]
+    else:
+        ctx = mp.get_context("spawn")
+        with concurrent.futures.ProcessPoolExecutor(
+            max_workers=args.workers, mp_context=ctx
+        ) as pool:
+            results = list(pool.map(_replace_2024_day, jobs))
+    try:
+        stats = {"replaced": 0, "kept": 0, "skipped": 0, "failed": 0}
+        by_source: dict[str, int] = {}
+        for res in results:
+            if res["skipped"]:
+                stats["skipped"] += 1
+                continue
+            if res["source"] is None:
+                stats["failed"] += 1
+                ingest_log.append(
+                    "replace-2024", "floorsheet", res["key"], "failed",
+                    rows_fetched=0, rows_expected=res["n_exp"],
+                    error=res["error"], fetched_at=ingested_at,
+                )
+                print(f"  {res['key']}: FAILED ({res['error']})", flush=True)
+                continue
+            if res["replaced"]:
+                stats["replaced"] += 1
+                by_source[res["source"]] = by_source.get(res["source"], 0) + 1
+            else:
+                stats["kept"] += 1
+            ingest_log.append(
+                res["source"], "floorsheet", res["key"],
+                ingest_log.status_for_at_least(res["n_ok"], res["n_exp"]),
+                rows_fetched=res["n_ok"], rows_expected=res["n_exp"],
+                error=res["error"], fetched_at=ingested_at,
+            )
+            print(f"  {res['key']}: {res['source']} n={res['n_ok']} "
+                  f"({res['reason'] or res['error']})", flush=True)
+        print(f"replace done: {stats} by_source={by_source}")
+    finally:
+        ingest_log.flush()
+
+
+def _replace_2024_day(job: tuple[str, str, str, str]) -> dict:
+    """Decide ONE day in a pool worker. Never touches ingest_log."""
+    from nepse.sources import replace_2024 as r24
+
+    key, ingested_at_iso, clean_dir, rejects_dir = job
+    return r24.replace_one(
+        key, dt.datetime.fromisoformat(ingested_at_iso),
+        clean_dir=clean_dir, rejects_dir=rejects_dir,
+    )
+
+
 def cmd_seed_history() -> None:
     from nepse import symbols as sym
 
@@ -716,6 +791,8 @@ def main(argv: list[str] | None = None) -> None:
         cmd_convert_floorsheet(args)
     elif args.cmd == "seed-history":
         cmd_seed_history()
+    elif args.cmd == "replace-2024":
+        cmd_replace_2024(args)
     elif args.cmd == "status":
         cmd_status()
 
