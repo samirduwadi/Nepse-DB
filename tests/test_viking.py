@@ -85,7 +85,7 @@ def test_viking_float_formatted_csv(tmp_path, monkeypatch) -> None:
     ok, bad = schema.validate_floorsheet(day, dt.date(2023, 12, 18), check_id_date=True)
     assert ok.height == 2 and bad.height == 0
     assert ok["contract_id"].to_list() == ["2023121805005991", "2023121805005992"]
-    assert ok["buyer_broker"].to_list() == [33, 34]
+    assert ok["buyer_broker"].to_list() == ["33", "34"]
 
 
 def test_viking_id_date_mismatch_rejected(tmp_path, monkeypatch) -> None:

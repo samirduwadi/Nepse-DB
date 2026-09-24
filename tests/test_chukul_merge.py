@@ -68,7 +68,7 @@ def test_to_canonical() -> None:
         pl.DataFrame([_raw("2022012501000001", symbol=" nabil ")]), DAY, schema.utcnow())
     assert day["contract_id"][0] == "2022012501000001"
     assert day["symbol"][0] == "NABIL"
-    assert day["buyer_broker"][0] == 58 and day["source"][0] == "chukul"
+    assert day["buyer_broker"][0] == "58" and day["source"][0] == "chukul"
     assert day["trade_time"][0] is None
 
 

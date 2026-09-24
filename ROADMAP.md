@@ -37,6 +37,9 @@ Status: **Step 0 done (2026-09-23). Floorsheet 2024 → today is loaded locally.
 | Chukul | 2022-01-25 | JSON API `/api/data/v2/floorsheet/bydate/?date=&page=&size=500` (500 rows per request max) | Complete for 2026-09-02 (39,673 rows). **Its firewall flagged our IP after heavy testing ("403 Attack Detected")**, so go slowly. |
 | Merolagani | 2014-05-05 | ASP.NET postback form on `Floorsheet.aspx`, 500 rows per page | **Drops rows on its own server:** 39,626 of 39,673 for 2026-09-02, and filtered views drop rows too. It can't be made complete (see the verdict below). |
 | HF urekmazino69 | 2024-01-02 to 2026-08-26 | CSV.gz, 730 MB, 603 days, 49.7M rows | **Trustworthy.** Row counts and turnover match Merolagani's totals to the paisa. Issues: `time` is empty before 2025-11-27; `contract_no` isn't unique, so compare rows by their values instead; on 2024-07-29 and 2024-08-01, rates are rounded to whole rupees, so re-download those two days. It's missing 3 sessions. |
+| nepsealerts.com | about 2026-08-18 (recent only) | JSON API `/api/floorsheet?page=&page_size=&date=` (200 rows max per page; `count` plus `next` links) | Complete: 2026-09-02 = 39,673 rows. Its data comes from official NEPSE (`source: official_nepalstock`) and includes a trade time for every row. Too little history for the backfill; **a good backup source for daily updates** (about 250 requests per day). |
+| nepsetrading.com | about 2024-08/09 (2024-08-01 = 0; 2024-09-02 = 160,579) | Public JSON, no login or cookies needed: `/api/chart-data?path=` + URL-encoded `/floorsheet/day?symbol=NEPSE&page=0&page_size=2000&date=YYYY-MM-DD` (**2,000 rows per page**; `total`, `totalQty`, `totalAmount`) | Complete: 2026-09-02 = 39,673; 2025-06-15 = 95,374; 2025-01-02 = 50,447 (all match AKT8), and the contract IDs carry the right date. **The best candidate for daily updates** (about 30–50 requests per day). Rate limit not yet tested. |
+| aichart.merolagani.com | same as Merolagani | Same ASP.NET backend | A mirror that stayed up during the 2026-09-24 main-domain outage. The code now uses it by default (override with `NEPSE_ML_URL`). |
 | GitHub AKT8/tradedata | 2025-01-01 to today (updated daily) | Parquet, about 609 MB, 395 days, 30.8M rows | **Cleanest source.** No duplicates, no nulls, and every amount matches quantity × rate. 2026-09-02 = 39,673 rows, identical to Chukul. Includes trade time and broker names. |
 
 ### Floorsheet backfill plan (approved)
@@ -44,8 +47,8 @@ Status: **Step 0 done (2026-09-23). Floorsheet 2024 → today is loaded locally.
 |---|---|
 | 2025-01-01 → today | AKT8 archive |
 | 2024-01-02 → 2024-12-31 | HF archive (re-download 2024-07-29 and 2024-08-01) |
-| 2022-01-25 → 2023-12-31 | Chukul, slowly (its firewall flagged us) |
-| 2014-05-05 → 2022-01-24 | **viking303 Kaggle dataset** (a Merolagani scrape, CC0, 2,678 daily CSVs, 1.28 GB zip, no login). Values are exact, but it's missing about 0.1–1% of rows per day (0.03–3.2% in samples). Log each day as `partial`, with the gap = Merolagani's reported N − rows. This saves about 15 hours of scraping. |
+| 2022-01-25 → 2023-12-31 | **Chukul combined with viking303** per day, joined on contract_id. Chukul's limit is 1 request/s per IP (HTTP 429 above that), so it runs at 0.95/s, about 19 hours, and can resume. Chukul isn't a strict superset: on 2022-01-25 it was missing all 57 NBF3 trades that viking had, so keep both. The day is `done` if the combined rows ≥ Merolagani's N. |
+| 2014-05-05 → 2022-01-24 | **viking303 Kaggle dataset** (a Merolagani scrape, CC0, 2,678 daily CSVs, 1.28 GB zip, no login). Values are exact, but the **real gap was 7.7%** (3.98M of 51.65M rows): 105 files are truncated by more than 20%. Days with a gap ≥ 2% (440 outside the Chukul range) are **re-fetched directly from Merolagani** and combined with viking (step 4C). What remains is Merolagani's ghost-row gap (about 0.1–1% per day), which is accepted. |
 - **Merolagani verdict:** it drops rows on its own server, and the same rows every time. Its count includes "ghost" rows that no page or filter ever shows. Paging, re-fetching, filtering per broker or per stock, and the company detail page all return the same 39,626 of 39,673 rows for 2026-09-02 (0.12% missing). It can't be made complete.
 - **Calendar:** NEPSE moved from a Sun–Thu week to a Mon–Fri week around 2026-04-10. The shutdown gaps in 2025 (09-09 → 10-06 and 10-20 → 10-27) are real market closures, not missing data.
 
@@ -66,3 +69,5 @@ Status: **Step 0 done (2026-09-23). Floorsheet 2024 → today is loaded locally.
 ## Decisions log
 - 2026-09-23: the viking303 gap (about 0.1–1% of rows per day, 2014-05 → 2022-01) is accepted. Optional later: check whether ShareHub's API or Nepse Signal could fill it.
 - 2026-09-23: `eps_ttm` (NepseAlpha, true TTM) is stored separately from `eps_annualized` (run-rate).
+- 2026-09-24: dealer trades are kept: floorsheet/brokers broker ids are VARCHAR, dealer codes (e.g. `D01`) stored as text, 37,705 rejected rows recovered.
+- 2026-09-24: floorsheet keeps the symbol as traded that day; renames live in symbol_history (seed: NIB→NIMB effective 2023-02-23), merges pick the date-valid symbol.

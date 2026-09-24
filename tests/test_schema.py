@@ -40,7 +40,7 @@ def test_valid_row_passes() -> None:
     assert ok.height == 1 and bad.height == 0
     assert ok.schema["contract_id"] == pl.String
     assert ok.schema["quantity"] == pl.Int64
-    assert ok.schema["buyer_broker"] == pl.Int16
+    assert ok.schema["buyer_broker"] == pl.String
 
 
 def test_amount_tolerance_boundary() -> None:
@@ -86,11 +86,19 @@ def test_fractional_qty_rejected_never_rounded() -> None:
         ({"contract_id": ""}, "null contract_id"),
         ({"symbol": ""}, "null symbol"),
         ({"buyer_broker": None}, "null broker"),
+        ({"buyer_broker": ""}, "null broker"),
+        ({"buyer_broker": "D01"}, None),  # dealer code passes (reason None = ok)
+        ({"buyer_broker": "058"}, None),  # validated as text; normalization strips zeros
+        ({"buyer_broker": "XX!"}, "bad broker"),
+        ({"seller_broker": "1234"}, "bad broker"),
     ],
 )
-def test_bad_rows_rejected(kw: dict, reason: str) -> None:
+def test_bad_rows_rejected(kw: dict, reason: str | None) -> None:
     ok, bad = schema.validate_floorsheet(_frame(_row(**kw)), dt.date(2026, 9, 2))
-    assert ok.height == 0 and bad["reason"][0] == reason
+    if reason is None:
+        assert ok.height == 1 and bad.height == 0
+    else:
+        assert ok.height == 0 and bad["reason"][0] == reason
 
 
 def test_trade_date_mismatch_rejected() -> None:

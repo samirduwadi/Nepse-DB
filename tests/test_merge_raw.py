@@ -123,7 +123,7 @@ def test_sharehub_normalization_keeps_time() -> None:
     assert day is not None and day.height == 1
     assert day["source"][0] == "sharehub"
     assert day["trade_time"][0] == dt.time(10, 0)
-    assert day["buyer_broker"][0] == 58
+    assert day["buyer_broker"][0] == "58"
 
 
 def test_chukul_redownload_never_clobbers_sharehub() -> None:

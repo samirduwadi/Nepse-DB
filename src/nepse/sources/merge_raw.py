@@ -236,6 +236,9 @@ def merge_one(
         acc = acc.with_columns(
             pl.lit(label).alias("source"), pl.lit(ingested_at).alias("ingested_at")
         ).select(schema.FLOORSHEET_COLUMNS)
+        from nepse import symbols as sym_history
+
+        acc = sym_history.resolve_as_traded(acc)
         ok, bad = schema.validate_floorsheet(acc, day, check_id_date=True)
         storage.write_rejects(bad, "floorsheet", key)
         storage.write_clean_day(ok, "floorsheet", day.year, key, pk=["contract_id"])

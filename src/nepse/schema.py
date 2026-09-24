@@ -30,8 +30,8 @@ FLOORSHEET_SCHEMA = {
     "trade_date": pl.Date,
     "trade_time": pl.Time,
     "symbol": pl.String,
-    "buyer_broker": pl.Int16,
-    "seller_broker": pl.Int16,
+    "buyer_broker": pl.String,
+    "seller_broker": pl.String,
     "quantity": pl.Int64,
     "rate": pl.Decimal(12, 2),
     "amount": pl.Decimal(18, 2),
@@ -40,11 +40,54 @@ FLOORSHEET_SCHEMA = {
 }
 
 BROKERS_SCHEMA = {
-    "broker_id": pl.Int16,
+    "broker_id": pl.String,
     "name": pl.String,
     "active": pl.Boolean,
     "ingested_at": pl.Datetime(time_unit="us", time_zone="UTC"),
 }
+
+SYMBOL_HISTORY_COLUMNS = [
+    "old_symbol",
+    "new_symbol",
+    "effective_date",
+    "event_type",
+    "ratio",
+    "source",
+    "ingested_at",
+]
+
+SYMBOL_HISTORY_SCHEMA = {
+    "old_symbol": pl.String,
+    "new_symbol": pl.String,
+    "effective_date": pl.Date,
+    "event_type": pl.String,
+    "ratio": pl.String,
+    "source": pl.String,
+    "ingested_at": pl.Datetime(time_unit="us", time_zone="UTC"),
+}
+
+# Dealer codes (e.g. D01) are valid brokers alongside numeric ids.
+BROKER_RE = r"^(\d{1,3}|[A-Z]\d{1,3})$"
+
+
+def normalize_broker(raw: pl.Expr) -> pl.Expr:
+    """Broker code as text: numerics without leading zeros, codes uppercased.
+
+    Commas, spaces and float-formatted fractions ("58.0") are stripped first.
+    Non-conforming values pass through and are rejected by validation.
+    """
+    t = (
+        raw.cast(pl.String)
+        .str.replace_all(",", "")
+        .str.strip_chars()
+        .str.replace(r"\.0+$", "")
+        .str.to_uppercase()
+    )
+    return (
+        pl.when(t.str.contains(r"^\d+$"))
+        .then(t.str.replace(r"^0+(\d)", "$1"))
+        .otherwise(t)
+    )
 
 INGEST_LOG_SCHEMA = {
     "source": pl.String,
@@ -76,7 +119,7 @@ def validate_floorsheet(
     With ``check_id_date`` (viking source), a contract_id starting with 8
     digits must start with the file date's YYYYMMDD; otherwise the row is
     rejected as ``contract_id date mismatch``. IDs with no date prefix are
-    exempt.
+    exempt. Brokers are text: numeric ids or dealer codes like ``D01``.
     """
     if df.is_empty():
         return EMPTY_FLOORSHEET.clone(), _rejects(df, "empty file", file_date)
@@ -84,6 +127,9 @@ def validate_floorsheet(
         pl.col("quantity").cast(pl.Float64).alias("_qty_f"),
         pl.col("rate").cast(pl.Float64).alias("_rate_f"),
         pl.col("amount").cast(pl.Float64).alias("_amt_f"),
+        # Loaders emit text, but tolerate ints from older frames/tests.
+        pl.col("buyer_broker").cast(pl.String).alias("_buy"),
+        pl.col("seller_broker").cast(pl.String).alias("_sell"),
     )
     diff = (pl.col("_amt_f") - pl.col("_qty_f") * pl.col("_rate_f")).abs()
     tol = (
@@ -96,8 +142,12 @@ def validate_floorsheet(
         .then(pl.lit("null contract_id"))
         .when(pl.col("symbol").is_null() | (pl.col("symbol") == ""))
         .then(pl.lit("null symbol"))
-        .when(pl.col("buyer_broker").is_null() | pl.col("seller_broker").is_null())
+        .when(pl.col("_buy").is_null() | (pl.col("_buy") == "")
+              | pl.col("_sell").is_null() | (pl.col("_sell") == ""))
         .then(pl.lit("null broker"))
+        .when(~pl.col("_buy").str.contains(BROKER_RE).fill_null(False)
+              | ~pl.col("_sell").str.contains(BROKER_RE).fill_null(False))
+        .then(pl.lit("bad broker"))
         .when(pl.col("_qty_f").is_null() | (pl.col("_qty_f") <= 0))
         .then(pl.lit("bad quantity"))
         .when((pl.col("_qty_f") % 1) != 0)
@@ -122,8 +172,10 @@ def validate_floorsheet(
         .alias("reason")
     )
     df = df.with_columns(reason)
-    ok = df.filter(pl.col("reason").is_null()).drop(["reason", "_qty_f", "_rate_f", "_amt_f"])
-    bad = df.filter(pl.col("reason").is_not_null()).drop(["_qty_f", "_rate_f", "_amt_f"])
+    ok = df.filter(pl.col("reason").is_null()).drop(
+        ["reason", "_qty_f", "_rate_f", "_amt_f", "_buy", "_sell"])
+    bad = df.filter(pl.col("reason").is_not_null()).drop(
+        ["_qty_f", "_rate_f", "_amt_f", "_buy", "_sell"])
     # Whole quantities only: cast float->int now that fractions are rejected.
     ok = ok.with_columns(pl.col("quantity").cast(pl.Float64).cast(pl.Int64))
     ok = ok.select(FLOORSHEET_COLUMNS).cast(FLOORSHEET_SCHEMA)  # type: ignore[arg-type]

@@ -66,8 +66,8 @@ def load_akt8_day(
         # UTC label; keep the wall time as the local trade_time.
         pl.col("tradeTime").dt.replace_time_zone(None).dt.time().alias("trade_time"),
         pl.col("symbol").cast(pl.String).str.strip_chars().str.to_uppercase().alias("symbol"),
-        _clean_num(pl.col("buyerMemberId")).cast(pl.Int16, strict=False).alias("buyer_broker"),
-        _clean_num(pl.col("sellerMemberId")).cast(pl.Int16, strict=False).alias("seller_broker"),
+        schema.normalize_broker(pl.col("buyerMemberId")).alias("buyer_broker"),
+        schema.normalize_broker(pl.col("sellerMemberId")).alias("seller_broker"),
         pl.col("contractQuantity").cast(pl.Float64).alias("quantity"),
         pl.col("contractRate").cast(pl.Decimal(12, 2)).alias("rate"),
         pl.col("contractAmount").cast(pl.Decimal(18, 2)).alias("amount"),
@@ -77,11 +77,11 @@ def load_akt8_day(
     brokers = pl.concat(
         [
             raw.select(
-                _clean_num(pl.col("buyerMemberId")).alias("broker_id"),
+                schema.normalize_broker(pl.col("buyerMemberId")).alias("broker_id"),
                 pl.col("buyerBrokerName").cast(pl.String).alias("name"),
             ),
             raw.select(
-                _clean_num(pl.col("sellerMemberId")).alias("broker_id"),
+                schema.normalize_broker(pl.col("sellerMemberId")).alias("broker_id"),
                 pl.col("sellerBrokerName").cast(pl.String).alias("name"),
             ),
         ]
@@ -114,8 +114,8 @@ def load_hf_day(path: str | Path, ingested_at: dt.datetime) -> tuple[int, pl.Dat
         pl.lit(file_date).alias("trade_date"),
         pl.col("time").str.strptime(pl.Time, "%H:%M:%S", strict=False).alias("trade_time"),
         pl.col("stock_symbol").str.strip_chars().str.to_uppercase().alias("symbol"),
-        _clean_num(pl.col("buyer")).cast(pl.Int16, strict=False).alias("buyer_broker"),
-        _clean_num(pl.col("seller")).cast(pl.Int16, strict=False).alias("seller_broker"),
+        schema.normalize_broker(pl.col("buyer")).alias("buyer_broker"),
+        schema.normalize_broker(pl.col("seller")).alias("seller_broker"),
         _clean_num(pl.col("quantity")).cast(pl.Float64, strict=False).alias("quantity"),
         _clean_num(pl.col("rate")).cast(pl.Decimal(12, 2), strict=False).alias("rate"),
         _clean_num(pl.col("amount")).cast(pl.Decimal(18, 2), strict=False).alias("amount"),

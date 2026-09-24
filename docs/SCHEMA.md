@@ -35,6 +35,7 @@ Raw stays source-shaped at `data/raw/<source>/<table>/<key>.parquet`; clean is o
 | source | VARCHAR | no | | `nepse` |
 | ingested_at | TIMESTAMP | no | UTC | `2026-09-23T06:00:00Z` |
 - PK `(old_symbol,new_symbol,effective_date)`. Validation: dates real trading-era; join check every floorsheet/ohlcv symbol resolves via history.
+- Seed (2026-09-24, from floorsheet source agreement): NIB→NIMB rename effective 2023-02-23 (first trade date all sources agree on NIMB). Stored at `data/clean/symbol_history/data.parquet`; more mergers later in the fundamentals phase.
 - Map: nepalstock `nots/security/corporate-actions` + notices→rows; sharesansar/merolagani AGM/news (manual/curated)→rows.
 ## 3. floorsheet — grain: one trade; partition `year(trade_date)`
 | name | type | null | description | example |
@@ -43,15 +44,16 @@ Raw stays source-shaped at `data/raw/<source>/<table>/<key>.parquet`; clean is o
 | trade_date | DATE | no | AD | `2026-09-02` |
 | trade_time | TIME | yes | null when source lacks it | `10:46:00` |
 | symbol | VARCHAR | no | | `NABIL` |
-| buyer_broker | SMALLINT | no | FK → brokers.broker_id, numbers only | `58` |
-| seller_broker | SMALLINT | no | FK → brokers.broker_id, numbers only | `26` |
+| buyer_broker | VARCHAR | no | broker id or dealer code (`58`, `D01`) | `58` |
+| seller_broker | VARCHAR | no | broker id or dealer code | `26` |
 | quantity | BIGINT | no | whole units only; fractions rejected | `10` |
 | rate | DECIMAL(12,2) | no | NPR, exact (summed/compared) | `540.60` |
 | amount | DECIMAL(18,2) | no | NPR | `5406.00` |
 | source | VARCHAR | no | | `akt8_tradedata` |
 | ingested_at | TIMESTAMP | no | UTC | `2026-09-23T06:00:00Z` |
 - PK `contract_id`. Type calls (verified): VARCHAR because IDs grew 15 digits (2018 `201801025670587`)→16 (2026 `2026090205010473`); both fit BIGINT today but it is a date+seq code, string joins HF/ML/AKT8 exactly and is overflow-proof. Quantity BIGINT: NEPSE trades whole units only (fullcrawl 2026-09-02: 39,626 rows all whole after comma-strip `2,880`→2880).
-- Validation: qty>0 whole (fractional qty, e.g. Chukul `40.0` with nonzero fraction, is a data error: log and reject, never round); rate>0, amount>0; `|amount−qty×rate| ≤ MAX(1.00, 0.001×amount)` — accepted starting rule, review after first full backfill; brokers FK to brokers.broker_id (warn if outside 1–~100); no dup contract_id; trade_date matches file/partition.
+- Validation: qty>0 whole (fractional qty, e.g. Chukul `40.0` with nonzero fraction, is a data error: log and reject, never round); rate>0, amount>0; `|amount−qty×rate| ≤ MAX(1.00, 0.001×amount)` — accepted starting rule, review after first full backfill; brokers match `^\d{1,3}$` or `^[A-Z]\d{1,3}$` (numeric ids stored without leading zeros, dealer codes like `D01` kept as text; anything else → `bad broker`); no dup contract_id; trade_date matches file/partition.
+ - Symbol is as traded on that date (see symbol_history for renames, e.g. NIB→NIMB 2023-02-23).
 - Map: merolagani `txn/qty/rate/amount/buyer/seller` (strip commas; numbers only, no time)→row; HF `contract_no/calculation_date/time/stock_symbol/buyer/seller/quantity/rate/amount` (+`id` kept in raw only)→row; AKT8 `contractId→VARCHAR/businessDate→trade_date/tradeTime→trade_time/symbol/buyerMemberId/sellerMemberId (numbers only; names go to brokers)/contractQuantity/contractRate/contractAmount`→row; Chukul `contract id/qty/rate/amount`→row (reject fractional qty).
 ## 4. ohlcv_daily — grain: symbol×day, raw unadjusted; partition `year(trade_date)`
 | name | type | null | description | example |
@@ -161,12 +163,12 @@ Raw stays source-shaped at `data/raw/<source>/<table>/<key>.parquet`; clean is o
 ## 9. brokers — grain: one broker; no partition (tiny)
 | name | type | null | description | example |
 |---|---|---|---|---|
-| broker_id | SMALLINT | no | PK 1–~100 | `58` |
+| broker_id | VARCHAR | no | PK: numeric id or dealer code | `58` |
 | name | VARCHAR | no | canonical | `Sri Hari Securities Pvt. Ltd.` |
 | active | BOOLEAN | no | seen in last year | `true` |
 | ingested_at | TIMESTAMP | no | UTC | `2026-09-23T06:00:00Z` |
-- PK `broker_id`. `brokers` is the lookup table: floorsheet stores numbers only, names live here. Authority for names is AKT8 `buyerBrokerName/sellerBrokerName` (full names). Validation: id>0; one canonical name per id.
-- Map: AKT8 `buyerMemberId/sellerMemberId + buyerBrokerName/sellerBrokerName`→rows; HF/ML numeric ids→FK check (no names stored in floorsheet).
+- PK `broker_id`. `brokers` is the lookup table: floorsheet stores ids/codes only, names live here. Authority for names is AKT8 `buyerBrokerName/sellerBrokerName` (full names). Validation: id matches `^\d{1,3}$` or `^[A-Z]\d{1,3}$`; one canonical name per id (dealer codes have no lookup name yet).
+- Map: AKT8 `buyerMemberId/sellerMemberId + buyerBrokerName/sellerBrokerName`→rows; numeric ids stored without leading zeros, dealer codes kept as text (no names stored in floorsheet).
 ## 10. ingest_log — pipeline manifest; grain: one fetch attempt; partition `year(fetched_at)`
 | name | type | null | description | example |
 |---|---|---|---|---|

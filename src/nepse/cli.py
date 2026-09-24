@@ -92,6 +92,18 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=f"Process-pool workers, 1-{config.MAX_WORKERS} (default {config.DEFAULT_WORKERS})",
     )
     sub.add_parser("compact-log", help="Merge ingest_log part files into one file per year")
+    cf = sub.add_parser("convert-floorsheet", help="Convert clean days to VARCHAR brokers + as-traded symbols")
+    cf.add_argument("--from", dest="from_date", default=None, help="Start date YYYY-MM-DD")
+    cf.add_argument("--to", dest="to_date", default=None, help="End date YYYY-MM-DD")
+    cf.add_argument("--exclude", action="append", default=[],
+                    help="Skip range A:B (YYYY-MM-DD:YYYY-MM-DD); repeatable")
+    cf.add_argument(
+        "--workers",
+        type=int,
+        default=config.DEFAULT_WORKERS,
+        help=f"Process-pool workers, 1-{config.MAX_WORKERS} (default {config.DEFAULT_WORKERS})",
+    )
+    sub.add_parser("seed-history", help="Build symbol_history from source agreement")
     sub.add_parser("status", help="Show ingest log + clean row counts")
     return p.parse_args(argv)
 
@@ -123,14 +135,15 @@ def _viking_files(zip_path: Path) -> list[tuple[str, str]]:
     return out
 
 
-def _broker_counts(pairs: pl.DataFrame) -> list[tuple[int, str, int]]:
+def _broker_counts(pairs: pl.DataFrame) -> list[tuple[str, str, int]]:
     """Cleaned (broker_id, name, row_count) for one day; tiny by construction."""
     if pairs.is_empty():
         return []
     clean = pairs.with_columns(
-        pl.col("broker_id").cast(pl.String).str.strip_chars().cast(pl.Int16, strict=False),
+        schema.normalize_broker(pl.col("broker_id")).alias("broker_id"),
         pl.col("name").cast(pl.String).str.strip_chars(),
-    ).filter(pl.col("broker_id").is_not_null() & (pl.col("name").is_not_null()))
+    ).filter(pl.col("broker_id").is_not_null() & (pl.col("broker_id") != "")
+             & (pl.col("name").is_not_null()))
     clean = clean.filter(pl.col("name") != "")
     if clean.is_empty():
         return []
@@ -157,7 +170,7 @@ def _process_day(job: tuple[str, str, str, str, str, str, str | None]) -> dict:
     try:
         if source == "hf":
             expected, day, strategy = archives.load_hf_day(path_str, ingested_at)
-            broker_counts: list[tuple[int, str, int]] = []
+            broker_counts: list[tuple[str, str, int]] = []
             check_id_date = False
         elif source == "viking":
             expected, day = viking.load_viking_day(path_str, extra, key, ingested_at)
@@ -278,7 +291,7 @@ def cmd_load_archives(args: argparse.Namespace) -> None:
         ) as pool:
             results = list(pool.map(_process_day, jobs))
 
-    broker_votes: list[tuple[int, str, int]] = []
+    broker_votes: list[tuple[str, str, int]] = []
     strategies: dict[str, int] = {}
     for res in results:
         if res["failed"]:
@@ -323,7 +336,7 @@ def _count_hf_rows(path: Path) -> int:
         return pl.read_csv(fh, columns=["id"]).height
 
 
-def _merge_brokers(votes: list[tuple[int, str, int]], ingested_at: dt.datetime) -> None:
+def _merge_brokers(votes: list[tuple[str, str, int]], ingested_at: dt.datetime) -> None:
     """Canonical broker name per id = most frequent name; merge with existing."""
     totals = (
         pl.DataFrame({"broker_id": [b for b, _, _ in votes],
@@ -601,6 +614,81 @@ def cmd_merge_raw(args: argparse.Namespace) -> None:
         ingest_log.flush()
 
 
+def cmd_convert_floorsheet(args: argparse.Namespace) -> None:
+    """One file at a time: VARCHAR brokers, dealer recovery, as-traded symbols."""
+    from nepse import convert as conv
+
+    if not 1 <= args.workers <= config.MAX_WORKERS:
+        raise SystemExit(f"--workers must be 1-{config.MAX_WORKERS}")
+    excludes = [_parse_exclude(e) for e in args.exclude]
+    files = sorted((config.CLEAN_DIR / "floorsheet").glob("year=*/*.parquet"))
+    scope = []
+    for f in files:
+        key = f.stem
+        if args.from_date and key < args.from_date:
+            continue
+        if args.to_date and key > args.to_date:
+            continue
+        if any(s <= key <= e for s, e in excludes):
+            continue
+        scope.append(key)
+    print(f"convert: {len(scope)} day file(s) (workers={args.workers})")
+    if not scope:
+        return
+    if convert_brokers_table():
+        print("  brokers table: converted to VARCHAR")
+    ingested_at = schema.utcnow()
+    jobs = [(k, ingested_at.isoformat(), str(config.CLEAN_DIR), str(config.REJECTS_DIR))
+            for k in scope]
+    if args.workers == 1:
+        results = [_convert_day(job) for job in jobs]
+    else:
+        ctx = mp.get_context("spawn")
+        with concurrent.futures.ProcessPoolExecutor(
+            max_workers=args.workers, mp_context=ctx
+        ) as pool:
+            results = list(pool.map(_convert_day, jobs))
+    stats = {"converted": 0, "skipped": 0}
+    dealer_total = 0
+    symbols_total = 0
+    for res in results:
+        if res["converted"]:
+            stats["converted"] += 1
+            dealer_total += res["dealer_added"]
+            symbols_total += res["symbols_fixed"]
+        else:
+            stats["skipped"] += 1
+            if res["reason"] not in ("already converted", "no clean file", "empty file"):
+                print(f"  {res['key']}: {res['reason']}", flush=True)
+    print(f"convert done: {stats} dealer_rows_recovered={dealer_total} "
+          f"symbols_fixed={symbols_total}")
+
+
+def _convert_day(job: tuple[str, str, str, str]) -> dict:
+    """Convert ONE day in a pool worker. Never touches ingest_log."""
+    from nepse import convert as conv
+
+    key, ingested_at_iso, clean_dir, rejects_dir = job
+    return conv.convert_day(
+        key, dt.datetime.fromisoformat(ingested_at_iso),
+        clean_dir=clean_dir, rejects_dir=rejects_dir,
+    )
+
+
+def convert_brokers_table() -> bool:
+    from nepse import convert as conv
+
+    return conv.convert_brokers(schema.utcnow())
+
+
+def cmd_seed_history() -> None:
+    from nepse import symbols as sym
+
+    entry = sym.seed_nib_nimb()
+    sym.write(entry)
+    print(f"  symbol_history: {entry.to_dicts()}")
+
+
 def cmd_compact_log() -> None:
     out = ingest_log.compact()
     if not out:
@@ -624,6 +712,10 @@ def main(argv: list[str] | None = None) -> None:
         cmd_merge_raw(args)
     elif args.cmd == "compact-log":
         cmd_compact_log()
+    elif args.cmd == "convert-floorsheet":
+        cmd_convert_floorsheet(args)
+    elif args.cmd == "seed-history":
+        cmd_seed_history()
     elif args.cmd == "status":
         cmd_status()
 
