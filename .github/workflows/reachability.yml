@@ -1,0 +1,107 @@
+name: reachability
+
+# Roadmap step 1: can GitHub's (US) runners reach the NEPSE data sources?
+# Manual trigger only; each source gets one or two light requests.
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet requests beautifulsoup4
+      - name: Probe sources
+        shell: python
+        run: |
+          import re, time, json, requests
+          from bs4 import BeautifulSoup
+          UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36"}
+          DAY = "2026-09-02"   # a known day: 39,673 trades
+          results = []
+
+          def probe(name, fn):
+              t = time.time()
+              try:
+                  ok, detail = fn()
+              except Exception as e:
+                  ok, detail = False, f"{type(e).__name__}: {str(e)[:120]}"
+              results.append((name, ok, round(time.time() - t, 1), detail))
+
+          def sharehub_floorsheet():
+              r = requests.get(f"https://sharehubnepal.com/live/api/v2/floorsheet?Size=100&page=1&date={DAY}",
+                               headers={**UA, "referer": "https://sharehubnepal.com/nepse/floorsheet"}, timeout=30)
+              n = r.json()["data"]["totalItems"] if r.ok else None
+              return n == 39673, f"HTTP {r.status_code}, totalItems={n}"
+
+          def sharehub_prices():
+              r = requests.get("https://sharehubnepal.com/data/api/v1/price-history?symbol=NABIL&Size=100&page=1",
+                               headers={**UA, "referer": "https://sharehubnepal.com/nepse/stock-price-history"}, timeout=30)
+              return r.ok and len(r.text) > 1000, f"HTTP {r.status_code}, {len(r.text)} bytes"
+
+          def nepsetrading():
+              from urllib.parse import quote
+              path = quote(f"/floorsheet/day?symbol=NEPSE&page=0&page_size=10&date={DAY}", safe="")
+              r = requests.get(f"https://nepsetrading.com/api/chart-data?path={path}",
+                               headers={**UA, "referer": "https://nepsetrading.com/floorsheet"}, timeout=30)
+              n = r.json().get("total") if r.ok else None
+              return n == 39673, f"HTTP {r.status_code}, total={n}"
+
+          def nepsealerts():
+              r = requests.get(f"https://nepsealerts.com/api/floorsheet?page=1&page_size=10&date={DAY}",
+                               headers={**UA, "referer": "https://nepsealerts.com/floorsheet"}, timeout=30)
+              n = r.json().get("count") if r.ok else None
+              return n == 39673, f"HTTP {r.status_code}, count={n}"
+
+          def chukul():
+              r = requests.get(f"https://chukul.com/api/data/v2/floorsheet/bydate/?date={DAY}&page=1&size=500",
+                               headers={**UA, "referer": "https://chukul.com/floorsheet"}, timeout=30)
+              lp = r.json().get("last_page") if r.ok else None
+              return lp == 80, f"HTTP {r.status_code}, last_page={lp}"
+
+          def merolagani(host):
+              def fn():
+                  url = f"https://{host}/Floorsheet.aspx"
+                  s = requests.Session(); s.headers.update(UA)
+                  g = s.get(url, timeout=60)
+                  form = {i["name"]: i.get("value", "") for i in BeautifulSoup(g.text, "html.parser").select("form input")
+                          if i.get("name") and i.get("type") not in ("submit", "image")}
+                  form["__EVENTTARGET"] = "ctl00$ContentPlaceHolder1$lbtnSearchFloorsheet"
+                  form["ctl00$ContentPlaceHolder1$txtFloorsheetDateFilter"] = "09/02/2026"
+                  p = s.post(url, data=form, timeout=60)
+                  m = re.search(r"of ([\d,]+) records", p.text)
+                  n = int(m.group(1).replace(",", "")) if m else None
+                  return n == 39673, f"GET {g.status_code}, POST {p.status_code}, N={n}"
+              return fn
+
+          def github_raw():
+              r = requests.get("https://api.github.com/repos/Aabishkar2/nepse-data", headers=UA, timeout=30)
+              return r.ok, f"HTTP {r.status_code}"
+
+          def yonepse():
+              r = requests.get("https://shubhamnpk.github.io/yonepse/data/company/profiles.json", headers=UA, timeout=30)
+              return r.ok and len(r.content) > 100_000, f"HTTP {r.status_code}, {len(r.content)} bytes"
+
+          def nepsealpha():
+              r = requests.get("https://nepsealpha.com/search?q=NABIL", headers={**UA, "accept": "text/html"}, timeout=30)
+              return r.ok and "data-page" in r.text, f"HTTP {r.status_code}, data-page={'data-page' in r.text}"
+
+          def nepalstock():
+              r = requests.get("https://www.nepalstock.com/", headers=UA, timeout=30)
+              return r.ok, f"HTTP {r.status_code}"
+
+          for name, fn in [("sharehub floorsheet", sharehub_floorsheet), ("sharehub prices", sharehub_prices),
+                           ("nepsetrading", nepsetrading), ("nepsealerts", nepsealerts), ("chukul", chukul),
+                           ("merolagani (aichart)", merolagani("aichart.merolagani.com")),
+                           ("merolagani (main)", merolagani("merolagani.com")),
+                           ("github Aabishkar2", github_raw), ("yonepse", yonepse),
+                           ("nepsealpha", nepsealpha), ("nepalstock.com", nepalstock)]:
+              probe(name, fn); time.sleep(1)
+
+          print(f"\n{'source':<24}{'ok':<6}{'secs':<7}detail")
+          for name, ok, secs, detail in results:
+              print(f"{name:<24}{'YES' if ok else 'NO':<6}{secs:<7}{detail}")
+          print("\nRESULTS_JSON=" + json.dumps(results))
