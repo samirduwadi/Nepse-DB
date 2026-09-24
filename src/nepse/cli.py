@@ -107,6 +107,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     rp = sub.add_parser("replace-2024", help="Replace HF 2024 days with real-ID sources")
     rp.add_argument("--from", dest="from_date", default=None, help="Start date YYYY-MM-DD")
     rp.add_argument("--to", dest="to_date", default=None, help="End date YYYY-MM-DD")
+    rp.add_argument("--force", action="append", default=[],
+                    help="Bypass content check for DATE (YYYY-MM-DD, owner override); repeatable")
     rp.add_argument(
         "--workers",
         type=int,
@@ -726,12 +728,13 @@ def cmd_replace_2024(args: argparse.Namespace) -> None:
 
     if not 1 <= args.workers <= config.MAX_WORKERS:
         raise SystemExit(f"--workers must be 1-{config.MAX_WORKERS}")
-    scope = r24.candidates(args.from_date, args.to_date)
+    forced = set(args.force or [])
+    scope = r24.candidates(args.from_date, args.to_date, force=forced)
     print(f"replace-2024: {len(scope)} day(s) (workers={args.workers})")
     if not scope:
         return
     ingested_at = schema.utcnow()
-    jobs = [(c["key"], ingested_at.isoformat(),
+    jobs = [(c["key"], c["key"] in forced, ingested_at.isoformat(),
              str(config.CLEAN_DIR), str(config.REJECTS_DIR)) for c in scope]
     if args.workers == 1:
         results = [_replace_2024_day(job) for job in jobs]
@@ -775,14 +778,14 @@ def cmd_replace_2024(args: argparse.Namespace) -> None:
         ingest_log.flush()
 
 
-def _replace_2024_day(job: tuple[str, str, str, str]) -> dict:
+def _replace_2024_day(job: tuple[str, bool, str, str, str]) -> dict:
     """Decide ONE day in a pool worker. Never touches ingest_log."""
     from nepse.sources import replace_2024 as r24
 
-    key, ingested_at_iso, clean_dir, rejects_dir = job
+    key, force, ingested_at_iso, clean_dir, rejects_dir = job
     return r24.replace_one(
         key, dt.datetime.fromisoformat(ingested_at_iso),
-        clean_dir=clean_dir, rejects_dir=rejects_dir,
+        clean_dir=clean_dir, rejects_dir=rejects_dir, force=force,
     )
 
 

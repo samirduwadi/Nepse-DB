@@ -153,3 +153,19 @@ def test_idempotent_via_log() -> None:
                       rows_fetched=res2["n_ok"], rows_expected=res2["n_exp"],
                       error=res2["error"], fetched_at=schema.utcnow())
     assert r24.candidates(KEY, KEY) == []
+
+
+def test_force_bypasses_content_check() -> None:
+    _hf_day(3)
+    _sh_raw([(2024101504008001, 100.0), (2024101504008002, 100.0),
+             (2024101504008003, 999.0)])  # fails content check (see above test)
+    res = r24.replace_one(KEY, schema.utcnow())
+    assert not res["replaced"]
+    ingest_log.append(res["source"], "floorsheet", KEY, "done",
+                      rows_fetched=res["n_ok"], rows_expected=res["n_exp"],
+                      error=res["error"], fetched_at=schema.utcnow())
+    assert r24.candidates(KEY, KEY) == []  # kept: suppressed...
+    assert [c["key"] for c in r24.candidates(KEY, KEY, force={KEY})] == [KEY]  # ...unless forced
+    forced = r24.replace_one(KEY, schema.utcnow(), force=True)
+    assert forced["replaced"] and forced["source"] == "sharehub"
+    assert r24.OWNER_NOTE in (forced["error"] or "")

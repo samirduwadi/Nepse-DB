@@ -25,6 +25,7 @@ VALUE_COLS = ["symbol", "buyer_broker", "seller_broker", "quantity", "rate", "am
 
 KEPT_NOTE = "kept hf"
 REPLACED_NOTE = "replaced hf_urekmazino69"
+OWNER_NOTE = "owner: HF value-duplicates"
 
 
 def nt_manifest() -> pl.DataFrame:
@@ -95,8 +96,15 @@ def latest_decision(key: str) -> dict | None:
     return sub.sort("fetched_at").to_dicts()[-1]
 
 
-def candidates(from_date: str | None = None, to_date: str | None = None) -> list[dict]:
-    """2024 HF days needing a decision (resumable via decision log)."""
+def candidates(
+    from_date: str | None = None,
+    to_date: str | None = None,
+    force: set[str] | None = None,
+) -> list[dict]:
+    """2024 HF days needing a decision (resumable via decision log).
+
+    ``force`` dates are always included (owner override of a kept decision).
+    """
     sh_manifest = sharehub_mod.read_manifest()
     nt_manifest_df = nt_manifest()
     dates: set[str] = set()
@@ -140,7 +148,8 @@ def candidates(from_date: str | None = None, to_date: str | None = None) -> list
                 newest = max([r["fetched_at"] for r in (sh_row, nt_row) if r],
                              default=None)
                 if newest is None or prev["fetched_at"] >= newest:
-                    continue  # kept before, nothing new
+                    if not (force and key in force):
+                        continue  # kept before, nothing new
         out.append({"key": key, "day": day})
     return out
 
@@ -150,8 +159,13 @@ def replace_one(
     ingested_at: dt.datetime,
     clean_dir: str | None = None,
     rejects_dir: str | None = None,
+    force: bool = False,
 ) -> dict:
-    """Decide and maybe replace ONE 2024 day. Never touches ingest_log."""
+    """Decide and maybe replace ONE 2024 day. Never touches ingest_log.
+
+    ``force`` bypasses the content check (owner override for HF data issues);
+    the completeness gate (winner rows >= HF rows) still applies.
+    """
     if clean_dir is not None:
         config.CLEAN_DIR = Path(clean_dir)
     if rejects_dir is not None:
@@ -196,18 +210,19 @@ def replace_one(
         cand = symbols.resolve_as_traded(cand)
         ok, bad = schema.validate_floorsheet(cand, day, check_id_date=False)
         contained, n_tuples, missing = content_check(ok, hf)
-        if not contained:
+        if not contained and not force:
             reason = (f"{winner} fails content check: {missing} HF rows missing "
                       f"({n_tuples} HF tuples vs winner {ok.height}/{hf_n})")
             return {"key": key, "replaced": False, "skipped": False,
                     "reason": reason, "source": "hf_urekmazino69",
                     "n_ok": hf_n, "n_exp": hf_n, "error": f"{KEPT_NOTE}: {reason}"}
+        note = REPLACED_NOTE if not force else f"{REPLACED_NOTE}; {OWNER_NOTE}"
         storage.write_rejects(bad, "floorsheet", key)
         labeled = ok.with_columns(pl.lit(winner).alias("source"))
         storage.write_clean_day(labeled, "floorsheet", 2024, key, pk=["contract_id"])
         return {"key": key, "replaced": True, "skipped": False, "reason": None,
                 "source": winner, "n_ok": ok.height, "n_exp": hf_n,
-                "error": REPLACED_NOTE}
+                "error": note}
     except Exception as exc:  # noqa: BLE001 - one bad day must not kill the run
         return {"key": key, "replaced": False, "skipped": False,
                 "reason": f"{type(exc).__name__}: {exc}", "source": None,
