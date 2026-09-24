@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: **Step 0 done (2026-09-23). Floorsheet 2024 → today is loaded locally. Next: the rest of the floorsheet backfill (viking303 for 2014–2022, Chukul for 2022–2023).**
+Status (2026-09-24 20:45): **Floorsheet 2014→today done (101.9M trades, ~0.17% missing). Fundamentals raw + clean done. Prices: raw done; clean `ohlcv_daily` being built (builder, step 5C); adjusted prices next (sharehub agent, step 6C). Next for the owner: set up MotherDuck (token in `.env`), then daily updates + cloud.** See "Handoff" below.
 
 ## Decided
 - Private GitHub repo: github.com/samirduwadi/Nepse-DB (created 2026-09-24; code and docs only, the data stays out of git)
@@ -21,9 +21,9 @@ Status: **Step 0 done (2026-09-23). Floorsheet 2024 → today is loaded locally.
 ## Build steps
 0. ✅ Setup: uv project, local git, per-day streaming loader, AKT8 + HF archives loaded (50.4M rows, 619 days, 813 MB)
 1. ✅ Reachability from GitHub Actions (2026-09-24, run 36015477208): ShareHub, nepsetrading, nepsealerts, Chukul, Merolagani (main + aichart), GitHub, yonepse and nepalstock.com all work, with full-day totals verified (39,673). **Only NepseAlpha is blocked (HTTP 403, Cloudflare)**, so its weekly ratio refresh runs from the local PC.
-2. Prices (OHLCV): scraper, history download, check
-3. Company list and fundamentals
-4. Floorsheet: scraper and history download
+2. Prices (OHLCV): ✅ raw downloads done (ShareHub 627 symbols, GitHub 366, nepsetrading 1,302 series); ⏳ clean ohlcv_daily (5C), ⏳ adjusted (6C)
+3. ✅ Company list and fundamentals: companies 905, dividends 2,488, corporate_actions 1,937, fundamentals_quarterly 4,281 (504 symbols)
+4. ✅ Floorsheet: 2014-05-05 → 2026-09-22, 2,773 days, 101,930,404 trades (report: .tasks/STEP4_FINAL_REPORT.md)
 5. Migrate the data to the cloud
 6. Daily updates on GitHub Actions
 7. Technical dashboard
@@ -65,6 +65,26 @@ Status: **Step 0 done (2026-09-23). Floorsheet 2024 → today is loaded locally.
 
 ## Open questions
 - (none open)
+
+## Handoff (end of session 2026-09-24)
+**In flight (agents keep running between sessions):**
+- `builder` (pane w1:p4) is on `.tasks/STEP5C_OHLCV_CLEAN.md`. It writes `.tasks/STEP5C_REPORT.md` when done.
+- `sharehub` (pane w1:p3) waits for the 5C report, then does `.tasks/STEP6C_ADJUSTED.md` (adjustment factors from nepsetrading adjusted ÷ our close, plus ohlcv_adjusted). Report: `.tasks/STEP6C_REPORT.md`.
+- No download jobs are running; all finished.
+
+**Next session, in order:**
+1. Verify the 5C and 6C reports (NABIL adjusted within 0.5% of nepsetrading; no jumps at ex-dates; odd-lot OHLC matches ShareHub). Commit and push.
+2. **The owner sets up MotherDuck.** The token goes in `.env` (gitignored) as `MOTHERDUCK_TOKEN=` and in the GitHub secret `MOTHERDUCK_TOKEN`. Never paste it in chat. Also choose R2 (may need a card) or B2 (no card) for the Parquet backup.
+3. Build **daily updates + cloud** together (GitHub Actions can't write to the PC):
+   - floorsheet: nepsetrading (fast) + ShareHub or AKT8, confirmed against daily totals
+   - prices: ShareHub
+   - fundamentals: yonepse + Merolagani weekly; NepseAlpha only from the PC (403 on Actions)
+   - catch up the floorsheet from 2026-09-23 on
+4. Small open items:
+   - `nepse compact-log` (the many ingest_log part files) when no job runs
+   - the floorsheet 2024 day kept as HF, 2024-09-01, has no second source
+   - rights book-close dates are missing (Option A covers the adjustment)
+   - 123 equities lack listed_shares
 
 ## Decisions log
 - 2026-09-24: Adjusted prices (Option A): adjustment factors = nepsetrading adjusted ÷ our unadjusted close (2012+; covers bonus **and** rights), checked against our bonus-only factors from corporate_actions (98.8% of bonus steps match within 2%). Before 2012: bonus-only factors.
