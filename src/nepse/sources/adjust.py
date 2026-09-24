@@ -69,7 +69,10 @@ FACTORS_SCHEMA: dict[str, pl.DataType] = {
 }
 
 # columns of ohlcv_daily we scale / keep (per docs/SCHEMA.md §4)
-PRICE_COLS = ("open", "high", "low", "close")
+# Every price-like column is divided by the same factor. `open_fixed` (step
+# 5D) is a price too, so it must be scaled with the rest or the ratio
+# open_fixed/close breaks on adjusted rows.
+PRICE_COLS = ("open", "open_fixed", "high", "low", "close", "prev_close")
 VOLUME_COLS = ("volume",)
 
 
@@ -412,13 +415,11 @@ def adjust_frame(df: pl.DataFrame, events: list[tuple[dt.date, float]]) -> pl.Da
     out = df.with_columns(pl.Series("adjustment_factor", cum, dtype=pl.Float64))
     for c in PRICE_COLS + VOLUME_COLS:
         if c in out.columns:
-            # volume is a share count in ohlcv_daily, but the adjusted value is
-            # fractional by nature -> Float64 so every symbol concatenates
+            # price/volume are scaled by the same factor; volume is a share
+            # count in ohlcv_daily, but the adjusted value is fractional by
+            # nature -> Float64 so every symbol concatenates
             out = out.with_columns(
                 (pl.col(c) * pl.col("adjustment_factor")).cast(pl.Float64).alias(c))
-    if "prev_close" in out.columns:
-        out = out.with_columns((pl.col("prev_close") * pl.col("adjustment_factor"))
-                               .cast(pl.Float64).alias("prev_close"))
     if "trades" in out.columns:
         out = out.with_columns(pl.col("trades").cast(pl.Float64))
     return _cast_adjusted(out)
@@ -427,7 +428,7 @@ def adjust_frame(df: pl.DataFrame, events: list[tuple[dt.date, float]]) -> pl.Da
 def _cast_adjusted(out: pl.DataFrame) -> pl.DataFrame:
     """One stable schema so every symbol concatenates cleanly (volume and
     trades are fractional once prices are adjusted)."""
-    for c in PRICE_COLS + VOLUME_COLS + ("prev_close", "trades", "turnover",
+    for c in PRICE_COLS + VOLUME_COLS + ("trades", "turnover",
                                         "adjustment_factor"):
         if c in out.columns and out.schema[c] != pl.Float64:
             out = out.with_columns(pl.col(c).cast(pl.Float64))

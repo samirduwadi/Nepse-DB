@@ -227,6 +227,34 @@ def test_bonus_only_covers_events_before_series_start(tmp_path, monkeypatch) -> 
     assert early["factor"].to_list() == [pytest.approx(1.1)]
 
 
+def test_every_price_column_scales_by_the_same_factor() -> None:
+    """open, open_fixed, high, low, close and prev_close must all be divided
+    by the identical factor (open_fixed is a price, step 5D)."""
+    raw_close, raw_open, raw_fixed = 900.0, 910.0, 908.0
+    raw_high, raw_low, raw_prev = 920.0, 895.0, 880.0
+    df = pl.DataFrame({
+        "trade_date": [D(2020, 1, 1), D(2020, 2, 1), D(2020, 3, 1)],
+        "open": [raw_open] * 3, "open_fixed": [raw_fixed] * 3,
+        "high": [raw_high] * 3, "low": [raw_low] * 3,
+        "close": [raw_close] * 3, "prev_close": [raw_prev] * 3,
+        "volume": [1000] * 3, "turnover": [1e6] * 3,
+    })
+    out = adjust.adjust_frame(df, [(D(2020, 2, 1), 1.335)])
+    f = out["adjustment_factor"].to_list()
+    for col, raw in (("open", raw_open), ("open_fixed", raw_fixed),
+                     ("high", raw_high), ("low", raw_low),
+                     ("close", raw_close), ("prev_close", raw_prev)):
+        vals = out[col].to_list()
+        # same factor on every price column, row by row
+        for got, factor in zip(vals, f):
+            assert got == pytest.approx(raw * factor), col
+        # and the ratio to close is unchanged by the adjustment
+        ratios = {round(v / c, 12) for v, c in zip(vals, out["close"].to_list())}
+        assert len(ratios) == 1, col
+    # turnover is never scaled
+    assert out["turnover"].to_list() == [1e6] * 3
+
+
 def test_write_and_read_factors_roundtrip(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(config, "CLEAN_DIR", tmp_path)
     df = pl.DataFrame([{"symbol": "A", "ex_date": D(2020, 1, 1), "factor": 1.2,

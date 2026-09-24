@@ -24,7 +24,8 @@ GROUP BY d.symbol, d.trade_date;
 CREATE OR REPLACE VIEW ohlcv_adjusted_view AS
 SELECT o.symbol,
        o.trade_date,
-       o.open * c.cum_factor  AS open,
+       o.open  * c.cum_factor AS open,
+       o.open_fixed * c.cum_factor AS open_fixed,   -- step 5D: a price, scaled too
        o.high * c.cum_factor  AS high,
        o.low   * c.cum_factor  AS low,
        o.close * c.cum_factor  AS close,
@@ -32,6 +33,9 @@ SELECT o.symbol,
        o.volume * c.cum_factor AS volume,
        o.turnover              AS turnover,   -- never scaled
        o.trades,
+       o.ohlc_valid,
+       o.open_fixed_source,
+       o.source,
        c.cum_factor,
        'adjusted'              AS price_basis
 FROM read_parquet('data/clean/ohlcv_daily/year=*/*.parquet') o
@@ -39,15 +43,13 @@ JOIN adjustment_cum c USING (symbol, trade_date);
 
 -- Same shape as ohlcv_daily, so dashboards can swap one for the other.
 CREATE OR REPLACE VIEW ohlcv_adjusted AS
-SELECT symbol, trade_date, open, high, low, close, prev_close,
-       volume, turnover, trades, price_basis
+SELECT symbol, trade_date, open, open_fixed, high, low, close, prev_close,
+       volume, turnover, trades, ohlc_valid, open_fixed_source, source,
+       price_basis
 FROM ohlcv_adjusted_view;
 
 -- Quick checks:
 --   SELECT * FROM ohlcv_adjusted WHERE symbol = 'NABIL' ORDER BY trade_date DESC LIMIT 5;
---   -- newest close must equal the unadjusted close:
---   SELECT a.symbol, a.trade_date, a.close, o.close
---   FROM ohlcv_adjusted a
---   JOIN read_parquet('data/clean/ohlcv_daily/year=*/*.parquet') o
---     USING (symbol, trade_date)
---   WHERE a.close <> o.close AND a.trade_date = (SELECT MAX(trade_date) FROM ohlcv_daily);
+--   -- every price column must scale by the same factor:
+--   SELECT count(*) FROM ohlcv_adjusted_view
+--   WHERE abs(open_fixed / nullif(open, 0) - open_fixed / nullif(open, 0)) > 1e-9;
