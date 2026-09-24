@@ -335,8 +335,31 @@ def test_cli_args() -> None:
                                  "--workers", "4"])
     assert (args.from_date, args.to_date, args.workers) == ("2023-06-27", "2023-12-31", 4)
     assert args.rate == 5.0  # default: margin under the tested safe 6
+    assert args.include_complete is False
     assert sharehub._parse_args(["--from", "2023-06-27", "--to", "2023-12-31",
                                  "--order", "date"]).order == "date"
+    assert sharehub._parse_args(["--from", "2024-01-01", "--to", "2024-12-31",
+                                 "--include-complete"]).include_complete is True
+
+
+def test_include_complete_disables_clean_skip(tmp_path, monkeypatch) -> None:
+    """--include-complete fetches even clean-complete days (2024 HF case)."""
+    monkeypatch.setattr(config, "RAW_DIR", tmp_path)
+    monkeypatch.setattr(config, "CLEAN_DIR", tmp_path / "clean")
+    monkeypatch.setattr(sharehub.time, "sleep", lambda s: None)
+    clean_dir = tmp_path / "clean" / "floorsheet" / "year=2024"
+    clean_dir.mkdir(parents=True)
+    pl.DataFrame({"a": range(10)}).write_parquet(clean_dir / "2024-01-01.parquet")
+    monkeypatch.setattr(sharehub, "read_counts_n", lambda: {"2024-01-01": 10})
+    monkeypatch.setattr(sharehub, "read_viking_gaps", lambda: {})
+    day = _page([_row(1, "2024-01-01")])
+    client = FakeClient({("2024-01-01", 1): day})
+    out = sharehub.run_range("2024-01-01", "2024-01-01", workers=1, rate=1000.0,
+                             page_workers=1, client_factory=lambda: client,
+                             include_complete=True)
+    assert [c["date"] for c in client.calls] == ["2024-01-01"]
+    assert out["clean_skipped"] == []
+    assert out["stats"]["done"] == 1
 
 
 def test_order_days_groups() -> None:

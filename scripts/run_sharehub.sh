@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.." || exit 2
 while true; do
   uv run python -m nepse.sources.sharehub \
     --from 2023-06-27 --to 2023-12-31 \
-    --workers 2 --rate 5 --order gap --rss-every 10 --rss-limit-mb 800 \
+    --workers 2 --rate 14 --order gap --page-workers 6 --rss-every 10 --rss-limit-mb 800 \
     >> logs/sharehub.log 2>&1
   code=$?
   echo "$(date -u +%FT%TZ) supervisor: exit=$code" >> logs/sharehub.log

@@ -548,7 +548,7 @@ def skip_clean_complete(days: list[str], counts: dict[str, int],
 def run_range(from_date: str, to_date: str, workers: int, rate: float,
               page_workers: int = 4, client_factory=_real_client,
               rss_every: int = 10, rss_limit_mb: float = 800,
-              order: str = "gap") -> dict:
+              order: str = "gap", include_complete: bool = False) -> dict:
     """Download every day in [from_date, to_date]; resume skips done/empty.
 
     Memory discipline (the 2026-09-23 leak fix): each completed future is
@@ -561,7 +561,10 @@ def run_range(from_date: str, to_date: str, workers: int, rate: float,
     days = date_range(from_date, to_date)
     counts, vlog = read_counts_n(), read_viking_gaps()
     fresh = [d for d in days if d not in manifest_done_dates()]
-    todo, clean_skipped = skip_clean_complete(fresh, counts, vlog)
+    if include_complete:
+        todo, clean_skipped = fresh, []
+    else:
+        todo, clean_skipped = skip_clean_complete(fresh, counts, vlog)
     if order == "gap":
         ordered = order_days(todo, counts, vlog)
     else:
@@ -655,6 +658,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="concurrent page fetches within one day")
     p.add_argument("--order", choices=["gap", "date"], default="gap",
                    help="fetch order: viking gap worst-first (default) or calendar")
+    p.add_argument("--include-complete", action="store_true",
+                   help="fetch even clean-complete days (for 2024 trade_time backfill)")
     p.add_argument("--rss-every", type=int, default=10,
                    help="log RSS every N completed days")
     p.add_argument("--rss-limit-mb", type=float, default=800,
@@ -668,7 +673,8 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit("--workers must be >= 1")
     out = run_range(args.from_date, args.to_date, args.workers, args.rate,
                     args.page_workers, rss_every=args.rss_every,
-                    rss_limit_mb=args.rss_limit_mb, order=args.order)
+                    rss_limit_mb=args.rss_limit_mb, order=args.order,
+                    include_complete=args.include_complete)
     if out.get("exit_code") == EXIT_RSS_GUARD:
         raise SystemExit(EXIT_RSS_GUARD)
 
