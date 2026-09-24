@@ -154,8 +154,22 @@ def merge_days(
 
     Viking wins value mismatches (incumbent, already validated). Returns
     (merged candidate with MERGED_SOURCE, mismatch count).
+
+    Broker columns may be Int (old clean files) or text (new code); both are
+    compared as text.
     """
     from nepse import schema
+
+    def _comparable(df: pl.DataFrame) -> pl.DataFrame:
+        if df.is_empty():
+            return df
+        return df.with_columns(
+            pl.col("buyer_broker").cast(pl.String),
+            pl.col("seller_broker").cast(pl.String),
+            pl.col("quantity").cast(pl.Float64),
+        )
+
+    viking_ok, ml_day = _comparable(viking_ok), _comparable(ml_day)
 
     vids = set(viking_ok.get_column("contract_id").to_list()) if not viking_ok.is_empty() else set()
     new_ml = ml_day.filter(~pl.col("contract_id").is_in(vids)) if vids else ml_day

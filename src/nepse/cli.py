@@ -412,6 +412,52 @@ def _parse_exclude(spec: str) -> tuple[str, str]:
     return start.strip(), end.strip()
 
 
+def merolagani_refetch_scope(
+    days_from_gap: float, excludes: list[tuple[str, str]]
+) -> list[tuple[str, int]]:
+    """Viking days with gap% >= threshold, outside excludes. No log filtering."""
+    counts = merolagani_counts.expected_for()
+    vlog = ingest_log.read_all().filter(pl.col("source") == viking.VIKING_SOURCE)
+    fetched = dict(zip(vlog.get_column("partition_key").to_list(),
+                       vlog.get_column("rows_fetched").to_list()))
+    scope: list[tuple[str, int]] = []
+    for key, n_fetched in fetched.items():
+        n_exp = counts.get(dt.date.fromisoformat(key))
+        if n_exp is None or n_fetched is None or n_exp == 0:
+            continue
+        if (n_exp - n_fetched) / n_exp < days_from_gap / 100:
+            continue
+        if any(s <= key <= e for s, e in excludes):
+            continue
+        scope.append((key, n_exp))
+    scope.sort()
+    return scope
+
+
+def merolagani_failed_keys() -> set[str]:
+    """Keys whose latest merolagani log entry is failed (must be retried)."""
+    log = ingest_log.read_all()
+    if log.is_empty():
+        return set()
+    ml = (
+        log.filter((pl.col("source") == "merolagani") & (pl.col("table_name") == "floorsheet"))
+        .sort("fetched_at")
+        .unique(subset=["partition_key"], keep="last")
+    )
+    return set(ml.filter(pl.col("status") == "failed").get_column("partition_key").to_list())
+
+
+def merolagani_pending(
+    scope: list[tuple[str, int]], reload: bool
+) -> list[tuple[str, int]]:
+    """Drop already-logged days, except failed attempts (always retried)."""
+    logged = set() if reload else ingest_log.logged_keys("merolagani", "floorsheet")
+    if not reload:
+        # Failed attempts are never terminal: retry them.
+        logged -= merolagani_failed_keys()
+    return [(k, n) for k, n in scope if k not in logged]
+
+
 def cmd_fetch_floorsheet(args: argparse.Namespace) -> None:
     """Re-fetch high-gap viking days page-by-page, merge with viking rows."""
     import threading
@@ -422,23 +468,7 @@ def cmd_fetch_floorsheet(args: argparse.Namespace) -> None:
     if not 1 <= workers <= 16:
         raise SystemExit("--workers must be 1-16")
     excludes = [_parse_exclude(e) for e in args.exclude]
-    counts = merolagani_counts.expected_for()
-    vlog = ingest_log.read_all().filter(pl.col("source") == viking.VIKING_SOURCE)
-    fetched = dict(zip(vlog.get_column("partition_key").to_list(),
-                       vlog.get_column("rows_fetched").to_list()))
-    scope: list[tuple[str, int]] = []
-    for key, n_fetched in fetched.items():
-        n_exp = counts.get(dt.date.fromisoformat(key))
-        if n_exp is None or n_fetched is None or n_exp == 0:
-            continue
-        if (n_exp - n_fetched) / n_exp < args.days_from_gap / 100:
-            continue
-        if any(s <= key <= e for s, e in excludes):
-            continue
-        scope.append((key, n_exp))
-    scope.sort()
-    logged = set() if args.reload else ingest_log.logged_keys("merolagani", "floorsheet")
-    scope = [(k, n) for k, n in scope if k not in logged]
+    scope = merolagani_pending(merolagani_refetch_scope(args.days_from_gap, excludes), args.reload)
     if args.reload:
         ingest_log.remove_keys("merolagani", "floorsheet", [k for k, _ in scope])
     print(f"merolagani refetch: {len(scope)} day(s), gap >= {args.days_from_gap}% (workers={workers})")
