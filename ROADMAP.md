@@ -3,7 +3,7 @@
 Status: **Step 0 done (2026-09-23). Floorsheet 2024 → today is loaded locally. Next: the rest of the floorsheet backfill (viking303 for 2014–2022, Chukul for 2022–2023).**
 
 ## Decided
-- Private GitHub repo
+- Private GitHub repo: github.com/samirduwadi/Nepse-DB (created 2026-09-24; code and docs only, the data stays out of git)
 - Download all history, including the floorsheet
 - Download everything locally into this directory first, then migrate it to the cloud
 - Scheduling: GitHub Actions (2,000 min/month free on a private repo)
@@ -20,7 +20,7 @@ Status: **Step 0 done (2026-09-23). Floorsheet 2024 → today is loaded locally.
 
 ## Build steps
 0. ✅ Setup: uv project, local git, per-day streaming loader, AKT8 + HF archives loaded (50.4M rows, 619 days, 813 MB)
-1. Test whether the sites can be reached from GitHub's servers (some may block IPs outside Nepal)
+1. ✅ Reachability from GitHub Actions (2026-09-24, run 36015477208): ShareHub, nepsetrading, nepsealerts, Chukul, Merolagani (main + aichart), GitHub, yonepse and nepalstock.com all work, with full-day totals verified (39,673). **Only NepseAlpha is blocked (HTTP 403, Cloudflare)**, so its weekly ratio refresh runs from the local PC.
 2. Prices (OHLCV): scraper, history download, check
 3. Company list and fundamentals
 4. Floorsheet: scraper and history download
@@ -67,6 +67,9 @@ Status: **Step 0 done (2026-09-23). Floorsheet 2024 → today is loaded locally.
 - (none open)
 
 ## Decisions log
+- 2026-09-24: Adjusted prices (Option A): adjustment factors = nepsetrading adjusted ÷ our unadjusted close (2012+; covers bonus **and** rights), checked against our bonus-only factors from corporate_actions (98.8% of bonus steps match within 2%). Before 2012: bonus-only factors.
+- 2026-09-24: Disputed 2024 days (2024-03-10, 2024-09-15): HF has value-duplicate rows (an HF data issue). Use ShareHub/nepsetrading.
+- 2026-09-24: Order after prices: **fundamentals → daily updates → cloud migration**.
 - 2026-09-24: OHLCV plan approved. Unadjusted: ShareHub price-history (primary, 2012+), GitHub Aabishkar2 CSVs (1995–2011 and backup), and OHLCV derived from the floorsheet (2014+; OHLC from lots of 10 or more shares, since official OHLC excludes odd lots; fills delisted symbols). Adjusted: nepsetrading's adjusted series stored now for cross-checking; our own adjusted prices are computed from corporate actions in the fundamentals step.
 - 2026-09-23: the viking303 gap (about 0.1–1% of rows per day, 2014-05 → 2022-01) is accepted. Optional later: check whether ShareHub's API or Nepse Signal could fill it.
 - 2026-09-23: `eps_ttm` (NepseAlpha, true TTM) is stored separately from `eps_annualized` (run-rate).
