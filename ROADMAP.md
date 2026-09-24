@@ -21,7 +21,7 @@ Status (2026-09-24 20:45): **Floorsheet 2014→today done (101.9M trades, ~0.17%
 ## Build steps
 0. ✅ Setup: uv project, local git, per-day streaming loader, AKT8 + HF archives loaded (50.4M rows, 619 days, 813 MB)
 1. ✅ Reachability from GitHub Actions (2026-09-24, run 36015477208): ShareHub, nepsetrading, nepsealerts, Chukul, Merolagani (main + aichart), GitHub, yonepse and nepalstock.com all work, with full-day totals verified (39,673). **Only NepseAlpha is blocked (HTTP 403, Cloudflare)**, so its weekly ratio refresh runs from the local PC.
-2. Prices (OHLCV): ✅ raw downloads done (ShareHub 627 symbols, GitHub 366, nepsetrading 1,302 series); ⏳ clean ohlcv_daily (5C), ⏳ adjusted (6C)
+2. ✅ Prices (OHLCV): raw downloads (ShareHub 627 symbols, GitHub 366, nepsetrading 1,302 series); `ohlcv_daily` 643,797 rows / 824 symbols, 1995→today (5C) + `open_fixed`/`ohlc_valid` (5D); `ohlcv_adjusted` + 1,938 adjustment factors (6C/6D; NABIL within 0.5% of nepsetrading on 3,358/3,360 days)
 3. ✅ Company list and fundamentals: companies 905, dividends 2,488, corporate_actions 1,937, fundamentals_quarterly 4,281 (504 symbols)
 4. ✅ Floorsheet: 2014-05-05 → 2026-09-22, 2,773 days, 101,930,404 trades (report: .tasks/STEP4_FINAL_REPORT.md)
 5. Migrate the data to the cloud: ⏳ MotherDuck `nepse` has the small tables + views; floorsheet → B2 monthly Parquet (`python -m nepse.b2`, `scripts/run_b2.sh`); OHLCV tables after 5C/6C are verified; floorsheet summaries in MotherDuck (tables to be approved); drop the partial MotherDuck `floorsheet` (2014–2022) once the quota resets
