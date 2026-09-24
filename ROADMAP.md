@@ -14,8 +14,8 @@ Status (2026-09-24 20:45): **Floorsheet 2014→today done (101.9M trades, ~0.17%
 |---|---|---|
 | Scrapers | Python (async httpx, polars) | Scraping speed depends on the network, not the language. There are existing NEPSE libraries (e.g. NepseUnofficialApi). |
 | Local store | Parquet files + DuckDB | Fast, compressed, and free |
-| Cloud database | MotherDuck (free, 10 GB) | Cloud DuckDB that stores data in columns, which suits price and floorsheet data |
-| Cloud file storage | Cloudflare R2 or Backblaze B2 (10 GB) | Backup of the raw Parquet files, which DuckDB can also query directly |
+| Cloud database | MotherDuck Lite (free: 10 GB, **30 min compute/day**) | Small tables only: companies, fundamentals, OHLCV, floorsheet summaries |
+| Cloud file storage | Backblaze B2 (free: 10 GB, ~2,500 downloads + ~2,500 listings/day) | Full floorsheet as monthly Parquet, read by DuckDB on demand |
 | Dashboard | Streamlit Community Cloud | Free, Python, one private app |
 
 ## Build steps
@@ -24,7 +24,7 @@ Status (2026-09-24 20:45): **Floorsheet 2014→today done (101.9M trades, ~0.17%
 2. Prices (OHLCV): ✅ raw downloads done (ShareHub 627 symbols, GitHub 366, nepsetrading 1,302 series); ⏳ clean ohlcv_daily (5C), ⏳ adjusted (6C)
 3. ✅ Company list and fundamentals: companies 905, dividends 2,488, corporate_actions 1,937, fundamentals_quarterly 4,281 (504 symbols)
 4. ✅ Floorsheet: 2014-05-05 → 2026-09-22, 2,773 days, 101,930,404 trades (report: .tasks/STEP4_FINAL_REPORT.md)
-5. Migrate the data to the cloud
+5. Migrate the data to the cloud: ⏳ MotherDuck `nepse` has the small tables + views; floorsheet → B2 monthly Parquet (`python -m nepse.b2`, `scripts/run_b2.sh`); OHLCV tables after 5C/6C are verified; floorsheet summaries in MotherDuck (tables to be approved); drop the partial MotherDuck `floorsheet` (2014–2022) once the quota resets
 6. Daily updates on GitHub Actions
 7. Technical dashboard
 8. Fundamental dashboard
@@ -87,6 +87,7 @@ Status (2026-09-24 20:45): **Floorsheet 2014→today done (101.9M trades, ~0.17%
    - 123 equities lack listed_shares
 
 ## Decisions log
+- 2026-09-24: Cloud split (Option A): MotherDuck Lite hit its 30 min/day compute limit after uploading ~40M floorsheet rows, so the full floorsheet lives on **Backblaze B2** (monthly Parquet, ETag = MD5 verified) and MotherDuck keeps only small tables and summaries. Azure rejected (blob storage free for 12 months only). R2 skipped (card).
 - 2026-09-24: Adjusted prices (Option A): adjustment factors = nepsetrading adjusted ÷ our unadjusted close (2012+; covers bonus **and** rights), checked against our bonus-only factors from corporate_actions (98.8% of bonus steps match within 2%). Before 2012: bonus-only factors.
 - 2026-09-24: Disputed 2024 days (2024-03-10, 2024-09-15): HF has value-duplicate rows (an HF data issue). Use ShareHub/nepsetrading.
 - 2026-09-24: Order after prices: **fundamentals → daily updates → cloud migration**.

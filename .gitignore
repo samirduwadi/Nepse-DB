@@ -7,3 +7,4 @@ archives/
 .pytest_cache/
 logs/
 .tasks/
+.env
