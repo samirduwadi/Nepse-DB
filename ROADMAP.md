@@ -1,6 +1,6 @@
 # Roadmap
 
-Status (2026-09-24 20:45): **Floorsheet 2014→today done (101.9M trades, ~0.17% missing). Fundamentals raw + clean done. Prices: raw done; clean `ohlcv_daily` being built (builder, step 5C); adjusted prices next (sharehub agent, step 6C). Next for the owner: set up MotherDuck (token in `.env`), then daily updates + cloud.** See "Handoff" below.
+Status (2026-09-24 23:00): **Floorsheet, fundamentals and prices done locally. Cloud: MotherDuck (small tables) + B2 (floorsheet) set up; OHLCV upload and summaries next, then daily updates.** See "Handoff" below.
 
 ## Decided
 - Private GitHub repo: github.com/samirduwadi/Nepse-DB (created 2026-09-24; code and docs only, the data stays out of git)
@@ -66,25 +66,14 @@ Status (2026-09-24 20:45): **Floorsheet 2014→today done (101.9M trades, ~0.17%
 ## Open questions
 - (none open)
 
-## Handoff (end of session 2026-09-24)
-**In flight (agents keep running between sessions):**
-- `builder` (pane w1:p4) is on `.tasks/STEP5C_OHLCV_CLEAN.md`. It writes `.tasks/STEP5C_REPORT.md` when done.
-- `sharehub` (pane w1:p3) waits for the 5C report, then does `.tasks/STEP6C_ADJUSTED.md` (adjustment factors from nepsetrading adjusted ÷ our close, plus ohlcv_adjusted). Report: `.tasks/STEP6C_REPORT.md`.
-- No download jobs are running; all finished.
+## Handoff (end of 2026-09-24, late)
+**Done today:** prices verified and pushed (5C/5D/6C/6D); MotherDuck `nepse` has the small tables + views; the full floorsheet is on B2 (148 monthly files, verified). Both agents are idle. No jobs are running.
 
-**Next session, in order:**
-1. Verify the 5C and 6C reports (NABIL adjusted within 0.5% of nepsetrading; no jumps at ex-dates; odd-lot OHLC matches ShareHub). Commit and push.
-2. **The owner sets up MotherDuck.** The token goes in `.env` (gitignored) as `MOTHERDUCK_TOKEN=` and in the GitHub secret `MOTHERDUCK_TOKEN`. Never paste it in chat. Also choose R2 (may need a card) or B2 (no card) for the Parquet backup.
-3. Build **daily updates + cloud** together (GitHub Actions can't write to the PC):
-   - floorsheet: nepsetrading (fast) + ShareHub or AKT8, confirmed against daily totals
-   - prices: ShareHub
-   - fundamentals: yonepse + Merolagani weekly; NepseAlpha only from the PC (403 on Actions)
-   - catch up the floorsheet from 2026-09-23 on
-4. Small open items:
-   - `nepse compact-log` (the many ingest_log part files) when no job runs
-   - the floorsheet 2024 day kept as HF, 2024-09-01, has no second source
-   - rights book-close dates are missing (Option A covers the adjustment)
-   - 123 equities lack listed_shares
+**Next, in order:**
+1. After MotherDuck's daily quota resets: `DROP TABLE nepse.floorsheet` (partial, 2014–2022), then upload the OHLCV tables: `python -m nepse.cloud --tables ohlcv_daily,ohlcv_adjusted,adjustment_factors,ohlcv_floorsheet,ohlcv_disagreements,ohlcv_adjusted_ref`. The floorsheet views in MotherDuck must then point at B2 or be dropped.
+2. Propose the floorsheet summary tables for MotherDuck (per symbol/day, per broker/day) and get the owner's approval.
+3. Daily updates on GitHub Actions: they write to B2 (the current month file) + MotherDuck. The secrets `MOTHERDUCK_TOKEN` and `B2_*` go into GitHub secrets (not set yet). Catch up the floorsheet from 2026-09-23 on.
+4. Small open items: `nepse compact-log`; 2024-09-01 has no second source; rights book-close dates are missing; 123 equities lack listed_shares.
 
 ## Decisions log
 - 2026-09-24: Cloud split (Option A): MotherDuck Lite hit its 30 min/day compute limit after uploading ~40M floorsheet rows, so the full floorsheet lives on **Backblaze B2** (monthly Parquet, ETag = MD5 verified) and MotherDuck keeps only small tables and summaries. Azure rejected (blob storage free for 12 months only). R2 skipped (card).
