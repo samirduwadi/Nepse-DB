@@ -17,9 +17,11 @@ CBBL (microfinance), SHIVM (manufacturing). All 5 present in all three sources.
   company info: class-only `table.table-striped` with th `Sector/Listed Shares/
   Paidup Value/Total Paidup Value`. Dividends: `tr#dividend-panel table` rows
   (`10.80%`, `(FY: 082-083)`); bonus `tr#bonus-panel`, rights `tr#right-panel`
-  (`1:1`, `(FY: 080-081)`).
+  (`1:1`, `(FY: 080-081)`). **The panel % is the cash component only** (corrected
+  2026-09-24: NABIL FY 076-077 shows 1.76% while the bonus was 33.5%); it carries
+  **no book-close date**, so it cannot drive price adjustment.
 - → schema: snapshot EPS/BVPS = latest quarter only → `fundamentals_quarterly`
-  (latest row); panels → `dividends.total_pct` (single % col, cash/bonus NOT split);
+  (latest row); panels → `dividends.cash_pct` (not a total, not split);
   split needs announcement rows (`divDividendData/divBonusData` — empty in samples,
   parser must handle empty). Rights → `corporate_actions`.
 - Units/normalization: `%` as-is (percent units); FY already `082-083` form, use verbatim.
@@ -27,8 +29,9 @@ CBBL (microfinance), SHIVM (manufacturing). All 5 present in all three sources.
 - Depth: dividend panels oldest FY per symbol: NABIL 067-068 (18 rows), NLIC 068-069
   (18), CBBL 067-068 (19), SHIVM 074-075 (11), UPPER none (never paid; right 1:1 only).
   Duplicate FY rows exist (NABIL 079-080: 11.00% + 0.00%) → use `seq` per SCHEMA.
-  `bonus-panel` empty for ALL 5 symbols (even NABIL, which paid bonuses per yonepse) —
-  never trust it for the split. No quarterly EPS/BVPS history here.
+  `bonus-panel` empty for ALL 5 symbols (even NABIL, whose 12 bonuses yonepse lists
+  with book-close dates) — never trust it for the split. No quarterly EPS/BVPS
+  history here.
 - Rate limit: plain `requests` + browser UA, GET→POST with 2 s gaps, no 403/block.
 
 ## 2. NepseAlpha `search?q=X` — ratios + 8-quarter TTM trends
@@ -55,13 +58,23 @@ CBBL (microfinance), SHIVM (manufacturing). All 5 present in all three sources.
 
 - Files (verified via GitHub API + samples): `data/company/financials.json` (5.23 MB,
   307 symbols), `data/company/profiles.json` (580 KB, 647 rows incl. delisted,
-  cols incl. `id,symbol,status`), `data/dividend/history.json` (175 KB, 536 symbols,
-  2478 recs, cols `symbol(id!),bonus,cash,total,announce,bookclose,fiscalYear`),
-  + `metadata.json`, `run_metadata.json`, `meta.json`. Mirror: `shubhamnpk.github.io/yonepse/...`.
+  cols incl. `id,symbol,status`; now list-of-dicts), `data/dividend/history.json`
+  (175 KB, 536 symbols, 2478 recs, cols `symbol,bonus,cash,total,announce,bookclose,
+  fiscalYear`), + `metadata.json`, `run_metadata.json`, `meta.json`. Mirror:
+  `shubhamnpk.github.io/yonepse/...`.
+- **Dividend join key (corrected 2026-09-24):** each record's `symbol` value is an
+  **index into that same file's `symbols` array** (0-based), NOT `profiles.id`.
+  Joining on profiles.id silently drops rows (it made NABIL look bonus-free).
+- **Bonus history:** yonepse is the only source with bonus % **and** book-close date
+  (NABIL: 12 bonus events back to 2012). Merolagani's `bonus-panel` is empty and its
+  dividend panel lists the **cash component only** (FY 076-077 1.76% vs bonus 33.5%);
+  ShareSansar shows only the latest dividend; ML/SS bonus-history pages 404.
+  NABIL's FY 076-077 bonus is **33.5%** (book close 2020-12-30), which is exactly the
+  ×1.335 step in the nepsetrading adjusted series.
 - → schema: `reports[{quarter name→1–4, fy_nepali 2082-2083→082-083, eps, pe,
   paid_up_capital, profit→net_profit, net_worth_per_share→bvps,
   documents[0].submitted_date→report_published_date}]`; dividend rows join
-  `profiles.id` → symbol; `fiscalYear 2082/2083` → `082-083`. No bank NPL/CAR fields.
+  `symbols[index]` → symbol; `fiscalYear 2082/2083` → `082-083`. No bank NPL/CAR fields.
 - Coverage: all 5 test symbols in financials+profiles; UPPER **absent** from dividend
   symbols (never paid — consistent). Oldest report FY: NABIL 2076-077, UPPER 2078-079;
   corpus-wide oldest mostly 2078 (138 syms), tail to 2062 (1). Annual-report rows have
@@ -69,8 +82,9 @@ CBBL (microfinance), SHIVM (manufacturing). All 5 present in all three sources.
   (symbol, fy, quarter, type). One suspect row: NABIL Q1 2080-2081 profit 14.69M
   (vs billions around it) — validate profit/capital consistency.
 - Freshness: commit history on 2026-09-23 shows `Update Official Market Data` every
-  ~30 min; dividend file `scraped_at 2026-09-17` and **missing NABIL 082-083 10.8%**
-  (present on merolagani+sharesansar) → treat yonepse dividends as lagging.
+  ~30 min; the `scraped_at 2026-09-17` snapshot was missing NABIL 082-083 10.8%
+  (present on merolagani+sharesansar) — by `scraped_at 2026-09-24` it is there
+  (5.00+10.8), so re-pull rather than assume a permanent gap.
 
 ## Cross-check A: last 4 quarters EPS / BVPS (ML snapshot = latest only)
 
@@ -104,6 +118,10 @@ matches neither — reported-quarter EPS, store as `eps`. NA zeroes negative ROE
   `announce`/`bookclose` dates, not FY string); ML % matches neither cash nor total
   consistently (081-082: 12.50 vs 3.5); yonepse missing latest 082-083 10.8% cash.
   UPPER: no rows in either source (consistent, non-payer).
+- **Superseded 2026-09-24** (the id-join bug): with the index join, yonepse NABIL has
+  16 dividend rows incl. bonus 33.5% (bc 2020-12-30), 33.6% (bc 2021-12-31), 18.5%
+  (bc 2023-01-02), 12% (bc 2019-12-24) and the latest 5+10.8 — and every nepsetrading
+  adjustment step (×1.120 / ×1.335 / ×1.336 / ×1.185) lines up with those book closes.
 - Rule: ML panels → `total_pct` with `seq` for dup FYs; cash/bonus split only from
   yonepse or ML announcements; cross-check totals cash+bonus≈total ±0.01.
 
