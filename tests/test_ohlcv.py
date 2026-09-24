@@ -152,3 +152,41 @@ def test_prev_close_and_range_flag() -> None:
     assert rows.sort("trade_date")["prev_close"].to_list() == [None, 615.0]
     assert "ohlcv_range" in dd.get_column("field").to_list()  # d2 open 700 > high
     assert rows.height == 2  # flagged, not dropped
+
+
+def _fix_frame(rows: list[dict]) -> pl.DataFrame:
+    return pl.DataFrame(rows).select("symbol", "trade_date", "open", "high", "low", "close")
+
+
+def _floor(rows: list[tuple]) -> pl.DataFrame:
+    return pl.DataFrame(
+        {"symbol": [r[0] for r in rows], "trade_date": [r[1] for r in rows],
+         "fopen": [r[2] for r in rows]},
+        schema={"symbol": pl.String, "trade_date": pl.Date, "fopen": pl.Float64})
+
+
+def test_open_fix_branches() -> None:
+    d = dt.date(2023, 8, 2)
+    daily = _fix_frame([
+        # raw ok
+        {"symbol": "A", "trade_date": d, "open": 100.0, "high": 110.0, "low": 90.0, "close": 105.0},
+        # floorsheet (floor 102 in [95, 108], raw 200 out)
+        {"symbol": "B", "trade_date": d, "open": 200.0, "high": 108.0, "low": 95.0, "close": 100.0},
+        # clamped (floor 500 out, raw 200 out of [95, 108] -> 108)
+        {"symbol": "C", "trade_date": d, "open": 200.0, "high": 108.0, "low": 95.0, "close": 100.0},
+        # null low -> unchanged, invalid
+        {"symbol": "E", "trade_date": d, "open": 200.0, "high": 108.0, "low": None, "close": 100.0},
+    ])
+    floor = _floor([("B", d, 102.0), ("C", d, 500.0)])
+    got = ohl.apply_open_fix(daily, floor).sort("symbol").to_dicts()
+    by = {r["symbol"]: r for r in got}
+    assert (by["A"]["open_fixed"], by["A"]["open_fixed_source"], by["A"]["ohlc_valid"]) == (100.0, "raw", True)
+    assert (by["B"]["open_fixed"], by["B"]["open_fixed_source"], by["B"]["ohlc_valid"]) == (102.0, "floorsheet", False)
+    assert (by["C"]["open_fixed"], by["C"]["open_fixed_source"], by["C"]["ohlc_valid"]) == (108.0, "clamped", False)
+    assert (by["E"]["open_fixed"], by["E"]["open_fixed_source"], by["E"]["ohlc_valid"]) == (200.0, "raw", False)
+    # existing open column untouched everywhere
+    assert [r["open"] for r in got] == [100.0, 200.0, 200.0, 200.0]
+    # idempotent
+    again = ohl.apply_open_fix(ohl.apply_open_fix(daily, floor), floor).sort("symbol").to_dicts()
+    assert [(r["open_fixed"], r["open_fixed_source"]) for r in again] == [
+        (r["open_fixed"], r["open_fixed_source"]) for r in got]

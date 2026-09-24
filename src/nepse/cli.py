@@ -112,6 +112,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     bo = sub.add_parser("build-ohlcv", help="Build floorsheet OHLCV + merged ohlcv_daily")
     bo.add_argument("--symbols", default=None, help="Comma-separated symbols (default: all)")
     bo.add_argument("--years", default=None, help="Comma-separated years (default: all)")
+    fo = sub.add_parser("fix-open", help="Backfill open_fixed columns in ohlcv_daily")
+    fo.add_argument("--years", default=None, help="Comma-separated years (default: all)")
     rp.add_argument(
         "--workers",
         type=int,
@@ -816,6 +818,20 @@ def cmd_build_ohlcv(args: argparse.Namespace) -> None:
     print(f"adjusted_ref: {n_adj} rows")
 
 
+def cmd_fix_open(args: argparse.Namespace) -> None:
+    from nepse import ohlcv as ohl
+
+    if args.years:
+        years = [int(y) for y in args.years.split(",") if y.strip()]
+    else:
+        ddir = config.CLEAN_DIR / "ohlcv_daily"
+        years = sorted(int(p.name.split("=")[1]) for p in ddir.glob("year=*")) if ddir.exists() else []
+    for y in years:
+        stats = ohl.fix_open_year(y)
+        print(f"  fix-open {y}: {stats['rows']} rows, "
+              f"floorsheet={stats['fixed_floorsheet']} invalid={stats['invalid']}", flush=True)
+
+
 def cmd_seed_history() -> None:
     from nepse import symbols as sym
 
@@ -855,6 +871,8 @@ def main(argv: list[str] | None = None) -> None:
         cmd_replace_2024(args)
     elif args.cmd == "build-ohlcv":
         cmd_build_ohlcv(args)
+    elif args.cmd == "fix-open":
+        cmd_fix_open(args)
     elif args.cmd == "status":
         cmd_status()
 

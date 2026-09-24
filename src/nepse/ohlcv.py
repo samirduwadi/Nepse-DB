@@ -37,6 +37,9 @@ OHLCV_SCHEMA = {
     "trades": pl.Int32,
     "source": pl.String,
     "ingested_at": pl.Datetime(time_unit="us", time_zone="UTC"),
+    "open_fixed": pl.Float64,
+    "open_fixed_source": pl.String,  # raw | floorsheet | clamped
+    "ohlc_valid": pl.Boolean,
 }
 
 DISAG_SCHEMA = {
@@ -294,8 +297,16 @@ def merge_symbol(
         pl.col("volume").cast(pl.Int64, strict=False),
         pl.col("trades").cast(pl.Int32, strict=False),
         pl.Series("source", [r["source"] for r in rows], dtype=pl.String),
-        pl.lit(ingested_at).alias("ingested_at"),
-    ).select(list(OHLCV_SCHEMA))
+    )
+    fsub = per_source.get("floorsheet")
+    if fsub is not None and not fsub.is_empty():
+        fopen = fsub.select("symbol", "trade_date", pl.col("open").alias("fopen"))
+    else:
+        fopen = pl.DataFrame(schema={"symbol": pl.String, "trade_date": pl.Date,
+                                     "fopen": pl.Float64})
+    df = apply_open_fix(df, fopen)
+    df = df.with_columns(pl.lit(ingested_at).alias("ingested_at")).select(
+        list(OHLCV_SCHEMA))
     dd = (pl.DataFrame(disag, schema=DISAG_SCHEMA) if disag
           else pl.DataFrame(schema=DISAG_SCHEMA))
     return df, dd
@@ -325,7 +336,67 @@ def _range_ok(rec: dict) -> bool:
     return lo <= o <= h and lo <= c <= h
 
 
+def apply_open_fix(daily: pl.DataFrame, floor_open: pl.DataFrame) -> pl.DataFrame:
+    """Add open_fixed / open_fixed_source / ohlc_valid (existing cols untouched).
+
+    ``floor_open`` holds (symbol, trade_date, fopen) from ohlcv_floorsheet.
+    Idempotent: re-running on fixed frames changes nothing.
+    """
+    df = daily.join(floor_open, on=["symbol", "trade_date"], how="left")
+    lo_ok = (pl.col("low").is_not_null() & pl.col("high").is_not_null()
+             & (pl.col("low") <= pl.col("high")))
+    o_ok = (pl.col("open").is_not_null() & lo_ok
+            & (pl.col("low") <= pl.col("open")) & (pl.col("open") <= pl.col("high")))
+    c_ok = (pl.col("close").is_not_null() & lo_ok
+            & (pl.col("low") <= pl.col("close")) & (pl.col("close") <= pl.col("high")))
+    f_ok = (pl.col("fopen").is_not_null() & lo_ok
+            & (pl.col("low") <= pl.col("fopen")) & (pl.col("fopen") <= pl.col("high")))
+    clamped = pl.max_horizontal("low", pl.min_horizontal("high", "open"))
+    df = df.with_columns(
+        (o_ok.fill_null(False) & c_ok.fill_null(False)).alias("ohlc_valid"),
+        pl.when(o_ok.fill_null(False)).then(pl.col("open")).alias("_fix"),
+        pl.when(o_ok.fill_null(False)).then(pl.lit("raw")).alias("_fsrc"),
+    )
+    df = df.with_columns(
+        pl.when(pl.col("_fix").is_null() & f_ok.fill_null(False))
+        .then(pl.col("fopen")).otherwise(pl.col("_fix")).alias("_fix"),
+        pl.when(pl.col("_fsrc").is_null() & f_ok.fill_null(False))
+        .then(pl.lit("floorsheet")).otherwise(pl.col("_fsrc")).alias("_fsrc"),
+    )
+    can_clamp = (pl.col("_fix").is_null() & pl.col("open").is_not_null()
+                 & pl.col("low").is_not_null() & pl.col("high").is_not_null())
+    df = df.with_columns(
+        pl.when(can_clamp).then(clamped).otherwise(
+            pl.when(pl.col("_fix").is_null()).then(pl.col("open")).otherwise(pl.col("_fix"))
+        ).alias("open_fixed"),
+        pl.when(can_clamp).then(pl.lit("clamped")).otherwise(
+            pl.when(pl.col("_fsrc").is_null()).then(pl.lit("raw")).otherwise(pl.col("_fsrc"))
+        ).alias("open_fixed_source"),
+    )
+    return df.drop(["fopen", "_fix", "_fsrc"])
+
+
 # ------------------------------------------------------------------ output
+
+def fix_open_year(year: int) -> dict:
+    """Backfill open_fixed cols for one daily year file (atomic rewrite)."""
+    dest = config.CLEAN_DIR / DAILY_TABLE / f"year={year}" / "data.parquet"
+    if not dest.exists():
+        return {"year": year, "rows": 0, "fixed_floorsheet": 0, "invalid": 0}
+    daily = pl.read_parquet(dest)
+    fpath = config.CLEAN_DIR / FLOORSHEET_TABLE / f"year={year}" / "data.parquet"
+    if fpath.exists():
+        floor = pl.read_parquet(fpath).select(
+            "symbol", "trade_date", pl.col("open").alias("fopen"))
+    else:
+        floor = pl.DataFrame(schema={"symbol": pl.String, "trade_date": pl.Date,
+                                     "fopen": pl.Float64})
+    out = apply_open_fix(daily, floor)
+    storage._atomic_write(out, dest)
+    return {"year": year, "rows": out.height,
+            "fixed_floorsheet": int((out["open_fixed_source"] == "floorsheet").sum()),
+            "invalid": int((~out["ohlc_valid"]).sum())}
+
 
 def write_daily_year(year: int, new_rows: pl.DataFrame) -> int:
     """Merge new rows into the year's daily file (dedupe symbol+date, keep new)."""

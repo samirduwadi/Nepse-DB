@@ -70,7 +70,11 @@ Raw stays source-shaped at `data/raw/<source>/<table>/<key>.parquet`; clean is o
 | trades | INTEGER | yes | count | `42` |
 | source | VARCHAR | no | | `sharehub` |
 | ingested_at | TIMESTAMP | no | UTC | `2026-09-23T06:00:00Z` |
+| open_fixed | DOUBLE | yes | drawable open (rule below) | `609.0` |
+| open_fixed_source | VARCHAR | yes | raw/floorsheet/clamped | `floorsheet` |
+| ohlc_valid | BOOLEAN | yes | range check on raw OHLC | `false` |
 - PK `(symbol,trade_date)`. Adjusted prices NOT stored; derived later via corporate_actions. Validation: high≥low, high≥open/close≥low; volume/turnover≥0.
+- `open` is never touched: it stays exactly as the winning source gave it. `open_fixed` is the drawable open: raw `open` if inside `[low, high]`, else the floorsheet-derived open if inside, else `open` clamped into `[low, high]` (unchanged when low/high/open is null). `ohlc_valid` is false when any of open/high/low/close is null or outside the range.
 - Map: sharehub `time(ms)→trade_date/open/close/high/low/volume` (no turnover/trades)→row; NEPSE daily price + merolagani price history→full rows. HF urekmazino69 has NO daily stock prices (floorsheet + indices only). Cross-check: derive OHLCV from floorsheet per symbol×day (open=first trade by time/contract_id, high/low=max/min rate, close=last, volume=sum qty, turnover=sum amount, trades=count) and diff vs scraped row.
 ## 5. indices_daily — grain: index×day; partition `year(trade_date)`
 | name | type | null | description | example |
