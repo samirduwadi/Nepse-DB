@@ -7,7 +7,7 @@ export POLARS_MAX_THREADS=2
 cd "$(dirname "$0")/.." || exit 2
 while true; do
   uv run python -m nepse.sources.chukul \
-    --from 2022-01-25 --to 2023-12-31 \
+    --from 2022-01-25 --to 2023-06-26 \
     --workers 2 --rate 0.7 --rss-every 10 --rss-limit-mb 800 \
     >> logs/chukul.log 2>&1
   code=$?
