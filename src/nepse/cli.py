@@ -23,7 +23,13 @@ os.environ.setdefault("POLARS_MAX_THREADS", str(config.POLARS_MAX_THREADS))
 import polars as pl  # noqa: E402
 
 from nepse import ingest_log, schema, storage  # noqa: E402
-from nepse.sources import archives, merolagani_counts, viking  # noqa: E402
+from nepse.sources import (  # noqa: E402
+    archives,
+    chukul_merge,
+    merolagani_counts,
+    merolagani_floorsheet,
+    viking,
+)
 
 try:
     pl.thread_pool_size(config.POLARS_MAX_THREADS)
@@ -57,6 +63,25 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--workers", type=int, default=4,
         help="Fetch threads, 1-8 (default 4); each waits >=1.0 s between requests",
     )
+    ff = sub.add_parser("fetch-floorsheet", help="Re-fetch truncated days from Merolagani")
+    ff.add_argument("--source", choices=["merolagani"], required=True)
+    ff.add_argument("--days-from-gap", type=float, required=True,
+                    help="Refetch viking days with gap%% >= this (e.g. 2.0)")
+    ff.add_argument("--exclude", action="append", default=[],
+                    help="Skip range A:B (YYYY-MM-DD:YYYY-MM-DD); repeatable")
+    ff.add_argument("--reload", action="store_true", help="Reprocess already-logged days")
+    ff.add_argument("--workers", type=int, default=8,
+                    help="Day threads, 1-16 (default 8); pages within a day are sequential")
+    mc = sub.add_parser("merge-chukul", help="Merge Chukul raw days into clean floorsheet")
+    mc.add_argument("--from", dest="from_date", default=None, help="Start date YYYY-MM-DD")
+    mc.add_argument("--to", dest="to_date", default=None, help="End date YYYY-MM-DD")
+    mc.add_argument(
+        "--workers",
+        type=int,
+        default=config.DEFAULT_WORKERS,
+        help=f"Process-pool workers, 1-{config.MAX_WORKERS} (default {config.DEFAULT_WORKERS})",
+    )
+    sub.add_parser("compact-log", help="Merge ingest_log part files into one file per year")
     sub.add_parser("status", help="Show ingest log + clean row counts")
     return p.parse_args(argv)
 
@@ -278,6 +303,7 @@ def cmd_load_archives(args: argparse.Namespace) -> None:
         _merge_brokers(broker_votes, ingested_at)
     if strategies:
         print(f"  HF contract-id strategy: {strategies}")
+    ingest_log.flush()
 
 
 def _count_hf_rows(path: Path) -> int:
@@ -349,12 +375,242 @@ def cmd_fetch_counts(args: argparse.Namespace) -> None:
     print(f"fetch-counts: ok={stats['ok']} failed={stats['failed']}")
 
 
+def _parse_exclude(spec: str) -> tuple[str, str]:
+    start, end = spec.split(":")
+    return start.strip(), end.strip()
+
+
+def cmd_fetch_floorsheet(args: argparse.Namespace) -> None:
+    """Re-fetch high-gap viking days page-by-page, merge with viking rows."""
+    import threading
+
+    import httpx
+
+    workers = args.workers
+    if not 1 <= workers <= 16:
+        raise SystemExit("--workers must be 1-16")
+    excludes = [_parse_exclude(e) for e in args.exclude]
+    counts = merolagani_counts.expected_for()
+    vlog = ingest_log.read_all().filter(pl.col("source") == viking.VIKING_SOURCE)
+    fetched = dict(zip(vlog.get_column("partition_key").to_list(),
+                       vlog.get_column("rows_fetched").to_list()))
+    scope: list[tuple[str, int]] = []
+    for key, n_fetched in fetched.items():
+        n_exp = counts.get(dt.date.fromisoformat(key))
+        if n_exp is None or n_fetched is None or n_exp == 0:
+            continue
+        if (n_exp - n_fetched) / n_exp < args.days_from_gap / 100:
+            continue
+        if any(s <= key <= e for s, e in excludes):
+            continue
+        scope.append((key, n_exp))
+    scope.sort()
+    logged = set() if args.reload else ingest_log.logged_keys("merolagani", "floorsheet")
+    scope = [(k, n) for k, n in scope if k not in logged]
+    if args.reload:
+        ingest_log.remove_keys("merolagani", "floorsheet", [k for k, _ in scope])
+    print(f"merolagani refetch: {len(scope)} day(s), gap >= {args.days_from_gap}% (workers={workers})")
+    if not scope:
+        return
+
+    ingested_at = schema.utcnow()
+    local = threading.local()
+    clients: list[httpx.Client] = []
+    clients_lock = threading.Lock()
+
+    def get_client() -> httpx.Client:
+        client = getattr(local, "client", None)
+        if client is None:
+            client = local.client = httpx.Client(
+                headers={"User-Agent": "Mozilla/5.0"}, follow_redirects=True
+            )
+            with clients_lock:
+                clients.append(client)
+        return client
+
+    def work(job: tuple[str, int]) -> dict:
+        key, n_cached = job
+        day = dt.date.fromisoformat(key)
+        try:
+            raw = merolagani_floorsheet.read_raw(day)
+            if raw is None:
+                # Raw is written only after iterating all Total pages, so an
+                # existing file is complete; any shortfall vs N is ghost rows
+                # the site never returns (re-fetching cannot close it).
+                n_live, pages = merolagani_floorsheet.fetch_day_pages(day, get_client())
+                raw = pl.read_parquet(merolagani_floorsheet.write_raw(day, pages, ingested_at))
+                n_exp = n_live
+            else:
+                n_exp = n_cached
+            vpath = storage.clean_day_path("floorsheet", day.year, key)
+            vok = pl.read_parquet(vpath) if vpath.exists() else schema.EMPTY_FLOORSHEET.clone()
+            ml_day = merolagani_floorsheet.to_canonical(raw, day, ingested_at)
+            merged, mism = merolagani_floorsheet.merge_days(vok, ml_day, ingested_at)
+            ok, bad = schema.validate_floorsheet(merged, day, check_id_date=True)
+            storage.write_rejects(bad, "floorsheet", key)
+            storage.write_clean_day(ok, "floorsheet", day.year, key, pk=["contract_id"])
+            return {"key": key, "failed": False, "n_ok": ok.height, "n_bad": bad.height,
+                    "n_exp": n_exp, "mism": mism, "error": None}
+        except Exception as exc:  # noqa: BLE001 - one bad day must not kill the run
+            return {"key": key, "failed": True, "n_ok": 0, "n_bad": 0,
+                    "n_exp": n_cached, "mism": 0, "error": f"{type(exc).__name__}: {exc}"}
+
+    stats = {"ok": 0, "failed": 0}
+    mism_total = 0
+    streak = 0
+    completed = 0
+    cap = workers
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            pending = iter(scope)
+            futures: dict[concurrent.futures.Future, tuple[str, int]] = {}
+
+            def pump() -> None:
+                while len(futures) < cap:
+                    try:
+                        job = next(pending)
+                    except StopIteration:
+                        return
+                    futures[pool.submit(work, job)] = job
+
+            pump()
+            while futures:
+                for fut in concurrent.futures.as_completed(list(futures)):
+                    futures.pop(fut)
+                    res = fut.result()
+                    completed += 1
+                    if res["failed"]:
+                        stats["failed"] += 1
+                        streak += 1
+                        ingest_log.append(
+                            "merolagani", "floorsheet", res["key"], "failed",
+                            rows_fetched=0, rows_expected=res["n_exp"],
+                            error=res["error"], fetched_at=ingested_at,
+                        )
+                        print(f"  {res['key']}: FAILED ({res['error']})", flush=True)
+                        if merolagani_counts.is_throttle_error(res["error"]) and cap > 1:
+                            cap = max(1, cap // 2)
+                            print(f"  throttled; halving workers to {cap}", flush=True)
+                    else:
+                        stats["ok"] += 1
+                        streak = 0
+                        mism_total += res["mism"]
+                        ingest_log.append(
+                            "merolagani", "floorsheet", res["key"],
+                            ingest_log.status_for(res["n_ok"], res["n_exp"]),
+                            rows_fetched=res["n_ok"], rows_expected=res["n_exp"],
+                            fetched_at=ingested_at,
+                        )
+                        print(f"  {res['key']}: N={res['n_exp']} -> "
+                              f"{res['n_ok']} merged, {res['n_bad']} rejects, "
+                              f"{res['mism']} mismatches", flush=True)
+                    if (completed == 5 and stats["ok"] == 0) or streak >= 10:
+                        raise RuntimeError(
+                            f"circuit breaker: {stats['failed']} failures; aborting"
+                        )
+                    pump()
+    finally:
+        ingest_log.flush()
+        for client in clients:
+            client.close()
+    print(f"refetch done: ok={stats['ok']} failed={stats['failed']} "
+          f"value_mismatches={mism_total}")
+
+
+def _merge_chukul_day(job: tuple[str, int | None, str, str, str, str]) -> dict:
+    """Merge ONE Chukul day in a pool worker. Never touches ingest_log."""
+    from nepse.sources import chukul_merge as cm
+
+    key, n_exp, manifest_status, ingested_at_iso, clean_dir, rejects_dir = job
+    return cm.merge_one(
+        key, n_exp, manifest_status, dt.datetime.fromisoformat(ingested_at_iso),
+        clean_dir=clean_dir, rejects_dir=rejects_dir,
+    )
+
+
+def cmd_merge_chukul(args: argparse.Namespace) -> None:
+    """Union Chukul raw days with current clean (viking) days on contract_id."""
+    if not 1 <= args.workers <= config.MAX_WORKERS:
+        raise SystemExit(f"--workers must be 1-{config.MAX_WORKERS}")
+    scope = chukul_merge.merge_candidates(args.from_date, args.to_date)
+    print(f"chukul merge: {len(scope)} day(s) (workers={args.workers})")
+    if not scope:
+        return
+    ingested_at = schema.utcnow()
+    jobs = [
+        (c["key"], c["n_expected"], c["manifest_status"], ingested_at.isoformat(),
+         str(config.CLEAN_DIR), str(config.REJECTS_DIR))
+        for c in scope
+    ]
+    if args.workers == 1:
+        results = [_merge_chukul_day(job) for job in jobs]
+    else:
+        # 'spawn', never 'fork': see cmd_load_archives.
+        ctx = mp.get_context("spawn")
+        with concurrent.futures.ProcessPoolExecutor(
+            max_workers=args.workers, mp_context=ctx
+        ) as pool:
+            results = list(pool.map(_merge_chukul_day, jobs))
+    try:
+        stats = {"merged": 0, "kept_viking": 0, "skipped": 0, "failed": 0}
+        mism_total = 0
+        viking_only_total = 0
+        for res in results:
+            if res["failed"]:
+                stats["failed"] += 1
+                ingest_log.append(
+                    chukul_merge.MERGED_SOURCE, "floorsheet", res["key"], "failed",
+                    rows_fetched=0, rows_expected=res["n_exp"],
+                    error=res["error"], fetched_at=ingested_at,
+                )
+                print(f"  {res['key']}: FAILED ({res['error']})", flush=True)
+                continue
+            if res["skipped"]:
+                stats["skipped"] += 1
+                print(f"  {res['key']}: skipped ({res['reason']})", flush=True)
+                continue
+            mism_total += res["mism"]
+            viking_only_total += res["viking_only"]
+            if res["reason"] == "chukul empty, kept viking303":
+                stats["kept_viking"] += 1
+            else:
+                stats["merged"] += 1
+            ingest_log.append(
+                res["source"], "floorsheet", res["key"],
+                ingest_log.status_for_at_least(res["n_ok"], res["n_exp"]),
+                rows_fetched=res["n_ok"], rows_expected=res["n_exp"],
+                error=res["error"], fetched_at=ingested_at,
+            )
+            print(f"  {res['key']}: N={res['n_exp']} -> "
+                  f"{res['n_ok']} rows, {res['n_bad']} rejects, "
+                  f"{res['mism']} mismatches, {res['viking_only']} viking-only",
+                  flush=True)
+        print(f"merge done: {stats} value_mismatches={mism_total} "
+              f"viking_only_kept={viking_only_total}")
+    finally:
+        ingest_log.flush()
+
+
+def cmd_compact_log() -> None:
+    out = ingest_log.compact()
+    if not out:
+        print("ingest_log: nothing to compact")
+    for year, n in sorted(out.items()):
+        print(f"  {year}: {n} rows")
+
+
 def main(argv: list[str] | None = None) -> None:
     args = _parse_args(argv)
     if args.cmd == "load-archives":
         cmd_load_archives(args)
     elif args.cmd == "fetch-counts":
         cmd_fetch_counts(args)
+    elif args.cmd == "fetch-floorsheet":
+        cmd_fetch_floorsheet(args)
+    elif args.cmd == "merge-chukul":
+        cmd_merge_chukul(args)
+    elif args.cmd == "compact-log":
+        cmd_compact_log()
     elif args.cmd == "status":
         cmd_status()
 
