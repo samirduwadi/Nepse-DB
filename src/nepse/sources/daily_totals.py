@@ -283,10 +283,10 @@ def run_range(source: str, from_date: str, to_date: str, workers: int,
         raise SystemExit(f"--source must be one of {sorted(_FETCH)}")
     if workers < 1:
         raise SystemExit("--workers must be >= 1")
-    if source == "merolagani" and workers > 16:
-        print("daily_totals: capping merolagani workers at 16 (site protection)",
+    if source == "merolagani" and workers > 20:
+        print("daily_totals: capping merolagani workers at 20 (site protection)",
               flush=True)
-        workers = 16
+        workers = 20
     if rate <= 0:
         rate = SOURCE_DEFAULT_RATE[source]
     days = [d for d in date_range(from_date, to_date) if d not in existing_dates(source)]

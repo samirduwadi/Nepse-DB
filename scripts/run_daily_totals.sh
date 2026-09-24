@@ -16,6 +16,6 @@ uv run python -m nepse.sources.daily_totals \
   >> logs/daily_totals.log 2>&1
 echo "$(date -u +%FT%TZ) nepsetrading exit=$?" >> logs/daily_totals.log
 uv run python -m nepse.sources.daily_totals \
-  --source merolagani --from 2014-05-05 --to 2023-06-26 --workers 12 \
+  --source merolagani --from 2014-05-05 --to 2023-06-26 --workers 20 \
   >> logs/daily_totals.log 2>&1
 echo "$(date -u +%FT%TZ) merolagani exit=$?" >> logs/daily_totals.log
