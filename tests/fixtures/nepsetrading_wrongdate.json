@@ -1,0 +1,43 @@
+{
+ "date": "2026-09-24",
+ "page": 0,
+ "pageSize": 100,
+ "total": 3,
+ "totalQty": 290,
+ "totalAmount": 243020.0,
+ "trades": [
+  {
+   "symbol": "HRL",
+   "contract": "2024090205035097",
+   "dir": null,
+   "ts": "2024-09-02T15:00:00+00:00",
+   "rate": 894.5,
+   "qty": 260,
+   "amt": 232570.0,
+   "buyer": 6,
+   "seller": 46
+  },
+  {
+   "symbol": "NABIL",
+   "contract": "2024090201011234",
+   "dir": null,
+   "ts": "2024-09-02T15:00:00+00:00",
+   "rate": 100.0,
+   "qty": 10,
+   "amt": 1000.0,
+   "buyer": 58,
+   "seller": 26
+  },
+  {
+   "symbol": "UPPER",
+   "contract": "2024090304005555",
+   "dir": null,
+   "ts": "2024-09-02T15:00:00+00:00",
+   "rate": 472.5,
+   "qty": 20,
+   "amt": 9450.0,
+   "buyer": 13,
+   "seller": 45
+  }
+ ]
+}
