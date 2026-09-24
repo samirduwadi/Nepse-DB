@@ -49,6 +49,13 @@ STEP_THRESHOLD = 0.01     # >1% level change is an adjustment event
 MATCH_TOLERANCE_DAYS = 5  # ± trading days between step and corporate action
 BONUS_FACTOR_TOLERANCE = 0.02  # cross-check: |derived - (1+bonus/100)| / expected
 FIRST_NT_YEAR = 2012
+# A real bonus/rights ex-date moves the raw price. A ratio step with a large
+# factor while the raw price stands still is an artifact of the nepsetrading
+# adjusted series (verified: CBBL 2012-11-25 adjusted 17.80->22.07 while the
+# unadjusted close went 497->493). Those steps are rejected: applying them
+# would inject a fake jump into ohlcv_adjusted.
+MIN_STEP_FACTOR = 1.02    # only filter steps at least this big
+MIN_RAW_REACTION = 0.05    # ... whose raw close moved less than this
 
 FACTORS_SCHEMA: dict[str, pl.DataType] = {
     "symbol": pl.String,
@@ -148,6 +155,15 @@ def symbol_series(symbol: str, allow_nt_fallback: bool = False) -> pl.DataFrame 
 
 
 # ------------------------------------------------------------ step finding
+
+def _raw_moves(series: pl.DataFrame) -> list[float | None]:
+    """Day-over-day change of the unadjusted close, aligned with ``series``."""
+    closes = series.get_column("close").to_list()
+    out: list[float | None] = [None]
+    for prev, cur in zip(closes, closes[1:]):
+        out.append(None if not prev else (cur - prev) / prev)
+    return out
+
 
 def ratio_steps(series: pl.DataFrame, threshold: float = STEP_THRESHOLD,
                 window: int = STEP_WINDOW) -> list[dict]:
@@ -286,17 +302,25 @@ def build_factors(allow_nt_fallback: bool = False, symbols: list[str] | None = N
     now = utcnow()
     rows: list[dict] = []
     series_start: dict[str, dt.date] = {}
-    n_series = n_derived = 0
+    n_series = n_derived = n_rejected = 0
     for i, sym in enumerate(syms, start=1):
         series = symbol_series(sym, allow_nt_fallback)
         if series is None:
             continue
         n_series += 1
         series_start[sym] = series.get_column("date").min()
+        raw_move = dict(zip(series.get_column("date").to_list(),
+                            _raw_moves(series)))
         for step in ratio_steps(series):
             ex = step["ex_date"]
+            factor = step["factor"]
+            move = raw_move.get(ex)
+            if factor >= MIN_STEP_FACTOR and move is not None \
+                    and abs(move) < MIN_RAW_REACTION:
+                n_rejected += 1
+                continue  # the raw price did not react: source artifact
             cause, bc, bonus = label_cause(sym, ex, acts, calendar)
-            rows.append({"symbol": sym, "ex_date": ex, "factor": step["factor"],
+            rows.append({"symbol": sym, "ex_date": ex, "factor": factor,
                          "cause": cause, "source": "nepsetrading+ohlcv_daily",
                          "book_close_date": bc, "bonus_pct": bonus,
                          "built_at": now})
@@ -329,6 +353,7 @@ def build_factors(allow_nt_fallback: bool = False, symbols: list[str] | None = N
             n_bonus_only += 1
     df = pl.DataFrame(rows, schema=FACTORS_SCHEMA)
     print(f"adjust factors: {n_series} series, {n_derived} derived steps, "
+          f"{n_rejected} rejected (raw price did not react), "
           f"{n_bonus_only} bonus-only, {df.height} rows total", flush=True)
     return df.sort(["symbol", "ex_date"])
 
