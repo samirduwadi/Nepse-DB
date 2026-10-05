@@ -52,6 +52,11 @@ Status (2026-09-24 23:00): **Data caught up to 2026-10-05 (5F). Floorsheet, fund
 - **Merolagani verdict:** it drops rows on its own server, and the same rows every time. Its count includes "ghost" rows that no page or filter ever shows. Paging, re-fetching, filtering per broker or per stock, and the company detail page all return the same 39,626 of 39,673 rows for 2026-09-02 (0.12% missing). It can't be made complete.
 - **Calendar:** NEPSE moved from a Sun–Thu week to a Mon–Fri week around 2026-04-10. The shutdown gaps in 2025 (09-09 → 10-06 and 10-20 → 10-27) are real market closures, not missing data.
 
+### Trading calendar (probe 2026-10-05, .tasks/STEP6F_REPORT.md)
+- **Primary: nepalstock `GET /api/nots/holiday/list?year=YYYY`** (2010+, the whole current year published ahead; needs the site's wasm-cleaned token, e.g. via `nepse-sdk`). Rule "open = workday (Sun–Thu to 2026-04-09, Mon–Fri from 2026-04-10) and not on the list" matches all 403 trading days in 2025-01-01 → 2026-10-05 (0 mismatches, planner re-checked). Before 2025 the weekday rule needs per-period sets (e.g. Fridays traded May–Sep 2022).
+- **Backup: ShareHub `/data/api/v1/holiday?year=`** (no auth, 2025+; wrongly lists the 2025-09-18 reopening) and `/holiday/today`.
+- **Session final:** nepalstock `/api/nots/nepse-data/market-open` = `CLOSE` with today's `asOf` ≥ 15:00, plus our totals equal to `/api/nots/market-summary/`; fetch after 15:30 NPT. Not yet tested from GitHub Actions.
+
 ### Fundamentals
 | Source | Has | History | Access |
 |---|---|---|---|
@@ -71,7 +76,7 @@ Status (2026-09-24 23:00): **Data caught up to 2026-10-05 (5F). Floorsheet, fund
 
 **Next, in order:**
 1. ✅ (2026-10-05, 5E) MotherDuck floorsheet + `floorsheet_current_symbols` dropped; OHLCV tables uploaded and verified; `nepse.cloud` no longer uploads the floorsheet.
-1b. ✅ (2026-10-05, 5F) Catch-up 09-23 → 10-05: floorsheet (AKT8; 10-05 from ShareHub until AKT8 publishes it), daily totals, prices, OHLCV and adjusted rebuilt; B2 2026-09/10 and MotherDuck refreshed. Fundamentals not refreshed, so new bonus steps show cause `unknown`.
+1b. ✅ (2026-10-05, 5F) Catch-up 09-23 → 10-05: floorsheet (AKT8; 10-05 from ShareHub until AKT8 publishes it), daily totals, prices, OHLCV and adjusted rebuilt; B2 2026-09/10 and MotherDuck refreshed. Fundamentals refreshed the same day (6E, `REFRESH_BEFORE=` in run_fundamentals.sh). Some new bonus steps still show cause `unknown`: yonepse lists them without a book-close date, so the ±5-day match misses them (the factors themselves are right).
 2. Floorsheet summary tables: proposal in `.tasks/STEP5G_SUMMARIES_PROPOSAL.md`, waiting for the owner's approval and the table-3 storage option.
 3. Daily updates on GitHub Actions: they write to B2 (the current month file) + MotherDuck. The secrets `MOTHERDUCK_TOKEN` and `B2_*` go into GitHub secrets (not set yet). daily_totals can store a zero/partial row when fetched during market hours (09-24 did), and the fetcher skips stored days, so step 6 must only fetch after 15:00 NPT or re-fetch rows that don't match.
 4. Small open items: `nepse compact-log`; 2024-09-01 has no second source; rights book-close dates are missing; 123 equities lack listed_shares.
