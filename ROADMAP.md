@@ -26,8 +26,14 @@ Status (2026-09-24 23:00): **Data caught up to 2026-10-05 (5F). Floorsheet, fund
 4. ✅ Floorsheet: 2014-05-05 → 2026-09-22, 2,773 days, 101,930,404 trades (report: .tasks/STEP4_FINAL_REPORT.md)
 5. Migrate the data to the cloud: ⏳ MotherDuck `nepse` has the small tables, the 6 OHLCV tables and the `rename_map` view (5E, 2026-10-05: partial floorsheet dropped, counts verified); floorsheet → B2 monthly Parquet (`python -m nepse.b2`, `scripts/run_b2.sh`); floorsheet summaries in MotherDuck (tables to be approved)
 6. Daily updates on GitHub Actions (plan `.tasks/STEP6_GHA_PROPOSAL.md`, approved 2026-10-05: B2 = store of record, GitHub Actions the only writer; daily 15:45 NPT + retry 18:45, Sun–Fri): ✅ 6.0 nepalstock token/holidays/market-open/market-summary work from Actions (run 37309672096); ✅ 6.1 `nepse sync-up/sync-down` (state v1 on B2: clean 60 MB, raw 42 MB); ✅ 6.2 `nepse daily`; ✅ 6.3 daily.yml + all 6 secrets (keycheck.yml passed), schedule ON from 2026-10-05 (first scheduled run 10-06 15:45 NPT, to be verified); ✅ 6.4 `nepse weekly` + weekly.yml (Saturday 07:00 NPT; yonepse + Merolagani raw -> fundamentals_clean -> adjust -> publish) and the local NepseAlpha script (`scripts/run_nepsealpha_weekly.sh` -> `state/nepsealpha.tar.gz` on B2), committed locally, cron starts once pushed. Alerts: GitHub failure email; plus ntfy.sh phone push (secret NTFY_TOPIC).
-7. Technical dashboard
-8. Fundamental dashboard
+7. Base-data gaps (survey `.tasks/STEP7A_REPORT.md`, approved 2026-10-05; built by opencode agents, verified, published 2026-10-06, B2 state v2):
+   - ✅ 7B `sectors` (16) + `companies.sector_id`/`security_class`; weekly refresh
+   - ✅ 7C `indices_daily` (17 indices, NEPSE 1997+, sub-indices 2011+; NEPSE turnover from verified daily totals, sub-index turnover from our floorsheet); daily top-up
+   - ✅ 7D `market_summary_daily` (1 year history; market cap only from 2026-10-05 on); daily snapshot
+   - ✅ 7E `share_issues` (815), `mergers` (198), `proposed_dividends` (179) from ShareSansar; weekly refresh. Rights book-close: only 9 recoverable (ShareHub announcements). 193 completed mergers are missing from `symbol_history` (next).
+   - Later (nice): broker details, debentures, announcements, company profile snapshot. Skipped: financial statements (login), MF NAV, macro.
+8. Technical dashboard
+9. Fundamental dashboard
 
 ## Source findings (2026-09-23)
 
