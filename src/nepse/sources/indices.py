@@ -153,6 +153,21 @@ NEPALSTOCK_IDS: dict[int, str] = {i.index_id: i.name for i in INDICES[:4]}
 HISTORY_START = "1997-07-20"
 SHAREHUB_START = "2016-10-06"
 
+# Where a corrected turnover/volume/transactions came from (STEP7C fix).
+# sharehub's index series serves intraday snapshots on ~14% of the days, so
+# NEPSE comes from ``floorsheet_daily_totals`` and the sub-indices from our own
+# floorsheet (equity securities only, which is what the sub-indices cover).
+TOTALS_LABEL = "floorsheet_totals"
+OWN_LABEL = "own_floorsheet"
+# Reported totals, most authoritative first (nepalstock is the official one).
+TOTALS_SOURCES = ("nepalstock", "sharehub", "nepsetrading")
+# Our own clean floorsheet day only ever witnesses agreement, never supplies
+# the value; the value itself always comes from ``floorsheet_daily_totals``.
+WITNESS = "own_floorsheet_day"
+MIN_AGREEING = 2
+AMOUNT_TOL = 0.01
+FLOORSHEET_TABLE = "floorsheet"
+
 
 def index_by_name(name: str) -> Index:
     for i in INDICES:
@@ -410,6 +425,221 @@ def fetch_history(indices: list[Index] | None = None) -> dict:
     return {"stats": done, "errors": errors}
 
 
+# ------------------------------------------------- our own daily totals
+
+MARKET_SCHEMA: dict[str, pl.DataType] = {
+    "trade_date": pl.Date,
+    "trades": pl.Int64,
+    "quantity": pl.Int64,
+    "amount": pl.Float64,
+}
+
+OVERRIDE_SCHEMA: dict[str, pl.DataType] = {
+    "index_name": pl.String,
+    "trade_date": pl.Date,
+    "turnover": pl.Float64,
+    "volume": pl.Int64,
+    "transactions": pl.Int32,
+    "_turn": pl.String,
+}
+
+
+def _empty(schema: dict[str, pl.DataType]) -> pl.DataFrame:
+    return pl.DataFrame(schema=schema)
+
+
+def _as_date(values: pl.Series) -> pl.Series:
+    """A Series as DATE, from either a Date or a text column.
+
+    The clean day files hold trade_date as text and polars deprecated
+    String->Date, so the column's own dtype decides the conversion.
+    """
+    return values.str.to_date() if values.dtype == pl.String else values.cast(pl.Date)
+
+
+def floorsheet_day_files(days: list[str] | None = None) -> list[Path]:
+    """The clean floorsheet day files to read (all of them, or just ``days``)."""
+    if days:
+        return [storage.clean_day_path(FLOORSHEET_TABLE, int(d[:4]), d)
+                for d in sorted(set(days))]
+    return sorted((Path(config.CLEAN_DIR) / FLOORSHEET_TABLE).glob("year=*/*.parquet"))
+
+
+def _equity_symbols() -> pl.DataFrame:
+    """companies rows whose security_class is ``equity`` (symbol, sector_id).
+
+    The sub-indices cover a sector's equity securities only: adding promoter
+    shares, debentures or preference shares inflates a sector by 2-5%.
+    """
+    path = Path(config.CLEAN_DIR) / "companies" / "data.parquet"
+    if not path.exists():
+        return _empty({"symbol": pl.String, "sector_id": pl.Int64})
+    df = pl.read_parquet(path, columns=["symbol", "sector_id", "security_class"])
+    return df.filter(pl.col("security_class") == "equity").select("symbol", "sector_id")
+
+
+def _sub_index_sectors() -> pl.DataFrame:
+    """``sectors`` rows with a sub-index, as (sector_id, index_name)."""
+    path = Path(config.CLEAN_DIR) / "sectors" / "data.parquet"
+    if not path.exists():
+        return _empty({"sector_id": pl.Int64, "index_name": pl.String})
+    df = pl.read_parquet(path, columns=["sector_id", "sub_index_name"])
+    return (df.filter(pl.col("sub_index_name").is_not_null())
+            .select("sector_id", pl.col("sub_index_name").alias("index_name")))
+
+
+def floorsheet_aggregates(days: list[str] | None = None) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Sum our own clean floorsheet, one day file at a time.
+
+    Returns ``(market, sub_index)``:
+    - market: one row per day with trades/quantity/amount over every symbol;
+    - sub_index: one row per (index, day) with the equity-only sector sums.
+
+    Only 13-14 small rows per day are kept, so the memory cost is one day file.
+    """
+    symbols = _equity_symbols()
+    sectors = _sub_index_sectors()
+    market: list[pl.DataFrame] = []
+    per_sector: list[pl.DataFrame] = []
+    files = floorsheet_day_files(days)
+    for i, path in enumerate(files, 1):
+        if not path.exists():
+            continue
+        day = pl.read_parquet(path, columns=["trade_date", "symbol", "quantity", "amount"])
+        if day.is_empty():
+            continue
+        day = day.with_columns(_as_date(day.get_column("trade_date")).alias("trade_date"))
+        market.append(day.with_columns(
+            pl.len().cast(pl.Int64).alias("trades"),
+            pl.col("quantity").sum().cast(pl.Int64).alias("quantity"),
+            pl.col("amount").sum().cast(pl.Float64).alias("amount")).unique(
+            subset=["trade_date"], keep="first"))
+        if symbols.is_empty() or sectors.is_empty():
+            continue
+        part = (day.join(symbols, on="symbol", how="inner")
+                .group_by(["trade_date", "sector_id"]).agg(
+                    pl.col("amount").sum().cast(pl.Float64).alias("amount"),
+                    pl.col("quantity").sum().alias("quantity"),
+                    pl.len().alias("trades")))
+        if not part.is_empty():
+            per_sector.append(part)
+        if i % 250 == 0:
+            print(f"  floorsheet: {i}/{len(files)} day file(s)", flush=True)
+    mkt = (pl.concat(market, how="diagonal") if market
+           else _empty(MARKET_SCHEMA))
+    if per_sector:
+        sub = (pl.concat(per_sector, how="diagonal")
+               .join(sectors, on="sector_id", how="inner")
+               .select("index_name", "trade_date",
+                       pl.col("amount").alias("turnover"),
+                       pl.col("quantity").cast(pl.Int64).alias("volume"),
+                       pl.col("trades").cast(pl.Int32).alias("transactions")))
+    else:
+        sub = _empty({k: v for k, v in OVERRIDE_SCHEMA.items() if k != "_turn"})
+    return mkt.sort("trade_date"), sub.sort(["index_name", "trade_date"])
+
+
+def reported_totals(days: list[str] | None = None,
+                    market: pl.DataFrame | None = None) -> pl.DataFrame:
+    """NEPSE's turnover/volume/transactions from ``floorsheet_daily_totals``.
+
+    A reported total is only used when at least :data:`MIN_AGREEING` sources
+    agree on it (trades and quantity exactly, amount within 0.01) — the same
+    rule the daily acceptance check uses. Our own floorsheet day counts as a
+    witness only; the value always comes from a reported source, the most
+    authoritative one first (nepalstock > sharehub > nepsetrading).
+
+    Returns (index_name, trade_date, turnover, volume, transactions, _turn,
+    agreed_by) where ``agreed_by`` lists the sources that agreed (for the log).
+    """
+    from nepse.sources import daily_totals as dtot
+
+    wanted = [dt.date.fromisoformat(d) for d in days] if days else None
+    frames: list[pl.DataFrame] = []
+    for rank, source in enumerate(TOTALS_SOURCES):
+        df = dtot.read_existing(source)
+        if df.is_empty():
+            continue
+        if wanted:
+            df = df.filter(pl.col("trade_date").is_in(wanted))
+        frames.append(df.select(
+            pl.col("trade_date"), pl.col("trades").cast(pl.Int64),
+            pl.col("quantity").cast(pl.Int64),
+            pl.col("amount").cast(pl.Float64).alias("amount"),
+        ).with_columns(pl.lit(source).alias("src"), pl.lit(rank).alias("rank")))
+    if market is None:
+        market, _ = floorsheet_aggregates(days)
+    if not market.is_empty():
+        # The witness: never the value, but its agreement is what makes a
+        # single-source day usable.
+        frames.append(market.with_columns(pl.lit(WITNESS).alias("src"),
+                                          pl.lit(len(TOTALS_SOURCES)).alias("rank")))
+    if not frames:
+        return _empty({**OVERRIDE_SCHEMA, "agreed_by": pl.String, "agreed_source": pl.String})
+    all_rows = pl.concat(frames, how="diagonal")
+    others = all_rows.select(
+        pl.col("trade_date"), pl.col("trades").alias("trades_b"),
+        pl.col("quantity").alias("quantity_b"), pl.col("amount").alias("amount_b"),
+        pl.col("src").alias("src_b"))
+    # Agreement is numeric (trades and quantity exact, amount within a paisa), so
+    # a 0.005 difference between two Decimal sources still counts as agreement.
+    pairs = (all_rows.join(others, on="trade_date")
+             .filter((pl.col("trades") == pl.col("trades_b"))
+                     & (pl.col("quantity") == pl.col("quantity_b"))
+                     & ((pl.col("amount") - pl.col("amount_b")).abs() <= AMOUNT_TOL)
+                     & (pl.col("src") != pl.col("src_b"))))
+    groups = (pairs.group_by(["trade_date", "src", "rank"])
+              .agg(pl.col("src_b").unique().sort().alias("others")))
+    # Only reported sources may supply the value; the winner of the first group
+    # (most authoritative) is used, and only if enough sources agreed.
+    winners = (groups.with_columns((pl.col("others").list.len() + 1).alias("n"))
+               .filter(pl.col("n") >= MIN_AGREEING)
+               .sort(["trade_date", "rank"]).group_by("trade_date").first()
+               .with_columns(pl.concat_list([pl.col("src"), pl.col("others")])
+                             .alias("agreed_by")))
+    if winners.is_empty():
+        return _empty({**OVERRIDE_SCHEMA, "agreed_by": pl.String, "agreed_source": pl.String})
+    vals = (all_rows.filter(pl.col("src").is_in(list(TOTALS_SOURCES)))
+            .join(winners.select("trade_date", "src"), on=["trade_date", "src"], how="inner"))
+    out = (vals.join(winners.select("trade_date", "agreed_by"), on="trade_date", how="left")
+           .select(pl.col("trade_date"),
+                   pl.col("amount").alias("turnover"),
+                   pl.col("quantity").cast(pl.Int64).alias("volume"),
+                   pl.col("trades").cast(pl.Int32).alias("transactions"),
+                   pl.col("agreed_by").list.join(",").alias("agreed_by"),
+                   pl.lit("NEPSE").alias("index_name"),
+                   # The value came from a reported total, not from sharehub's
+                   # index row: the source string says so.
+                   pl.lit(TOTALS_LABEL).alias("_turn"),
+                   pl.col("src").alias("agreed_source"))
+           .select(list(OVERRIDE_SCHEMA) + ["agreed_by", "agreed_source"]))
+    return out
+
+
+def turnover_overrides(days: list[str] | None = None,
+                       names: list[str] | None = None) -> pl.DataFrame:
+    """The corrected turnover/volume/transactions rows: NEPSE + the sub-indices.
+
+    The sub-index sums are only used on days our own floorsheet is **verified**:
+    the market sum of that day must agree with a reported total (the same check
+    the daily job accepts a day on). Before 2022 our floorsheet still carries the
+    known chukul/viking gaps (0.1-7% per day), and a sector's share of that gap
+    can be large, so those days keep sharehub's sub-index values.
+    """
+    market, sub = floorsheet_aggregates(days)
+    nepse = reported_totals(days, market=market)
+    if not sub.is_empty() and not nepse.is_empty():
+        sub = sub.filter(pl.col("trade_date").is_in(nepse["trade_date"].to_list()))
+    frames = [sub.with_columns(pl.lit(OWN_LABEL).alias("_turn"))]
+    if not nepse.is_empty():
+        frames.append(nepse.select(list(OVERRIDE_SCHEMA) + ["agreed_by", "agreed_source"]))
+    frames = [f for f in frames if not f.is_empty()]
+    out = (pl.concat(frames, how="diagonal") if frames
+           else _empty(OVERRIDE_SCHEMA))
+    out = out.unique(subset=["index_name", "trade_date"], keep="last")
+    return out.filter(pl.col("index_name").is_in(names)) if names else out
+
+
 # ----------------------------------------------------------------- merge
 
 def _ohlc_source() -> pl.Expr:
@@ -419,6 +649,14 @@ def _ohlc_source() -> pl.Expr:
             .otherwise(pl.lit("unknown")))
 
 
+def _turnover_source() -> pl.Expr:
+    """The ``turnover=<source>`` part of the ``source`` string."""
+    labels = (SH_SOURCE, TOTALS_LABEL, OWN_LABEL)
+    return pl.concat_str([pl.when(pl.col("_turn") == label)
+                          .then(pl.lit(f",turnover={label}"))
+                          .otherwise(pl.lit("")) for label in labels])
+
+
 def _flagged(flag: str, part: str, source: str) -> pl.Expr:
     """``,<part>=<source>`` when ``flag`` says that source filled the field."""
     return (pl.when(pl.col(flag) == source).then(pl.lit(f",{part}={source}"))
@@ -426,13 +664,15 @@ def _flagged(flag: str, part: str, source: str) -> pl.Expr:
 
 
 def merge_sources(nt: pl.DataFrame, sh: pl.DataFrame,
-                  ingested_at: dt.datetime | None = None) -> pl.DataFrame:
+                  ingested_at: dt.datetime | None = None,
+                  overrides: pl.DataFrame | None = None) -> pl.DataFrame:
     """Join the two raw frames on (index_name, trade_date) into clean rows.
 
     Precedence: OHLC from nepsetrading (falling back to sharehub when nepsetrading
-    has no row for that day), turnover/volume/transactions from sharehub only
-    (nepsetrading's ``v`` is not the official turnover), prev_close from
-    nepsetrading. 2016-10-06 is sharehub's first day.
+    has no row for that day), prev_close from nepsetrading. turnover/volume/
+    transactions from ``overrides`` (our own correct totals) when it has the day,
+    otherwise from sharehub's index series; nepsetrading's ``v`` is never used
+    (it is not the official turnover). 2016-10-06 is sharehub's first day.
     """
     now = ingested_at or utcnow()
     idx = pl.DataFrame({"index_name": [i.name for i in INDICES],
@@ -449,6 +689,18 @@ def merge_sources(nt: pl.DataFrame, sh: pl.DataFrame,
     # would cross-join them.
     df = ntx.join(shx, on=["index_name", "trade_date"], how="full", coalesce=True)
     df = df.join(idx, on="index_name", how="left")
+    if overrides is not None and not overrides.is_empty():
+        df = df.join(overrides.select(list(OVERRIDE_SCHEMA)), on=["index_name", "trade_date"],
+                     how="left", suffix="_ov")
+        # The override first: it is the corrected value; sharehub's index row is
+        # only the fallback for days our own totals do not cover.
+        df = df.with_columns(
+            pl.coalesce([pl.col("turnover_ov"), pl.col("turnover")]).alias("turnover"),
+            pl.coalesce([pl.col("volume_ov"), pl.col("volume")]).alias("volume"),
+            pl.coalesce([pl.col("transactions_ov"), pl.col("transactions")])
+            .alias("transactions"),
+            pl.coalesce([pl.col("_turn_ov"), pl.col("_turn")]).alias("_turn"),
+        ).drop("turnover_ov", "volume_ov", "transactions_ov", "_turn_ov")
     df = df.with_columns(
         pl.coalesce([pl.col("_o_nt"), pl.col("_o_sh")]).alias("open"),
         pl.coalesce([pl.col("_h_nt"), pl.col("_h_sh")]).alias("high"),
@@ -464,7 +716,7 @@ def merge_sources(nt: pl.DataFrame, sh: pl.DataFrame,
         .then(pl.lit(SH_SOURCE)).otherwise(pl.col("_ohlc")).alias("_ohlc"),
     ).with_columns(
         # Per-field provenance: ohlc first, then turnover, then prev_close.
-        (_ohlc_source() + _flagged("_turn", "turnover", SH_SOURCE)
+        (_ohlc_source() + _turnover_source()
          + _flagged("_pc", "prev_close", NT_SOURCE)).alias("source"),
     )
     out = df.select(list(CLEAN_SCHEMA))
@@ -550,8 +802,14 @@ def upsert(df: pl.DataFrame) -> dict[int, int]:
     return written
 
 
-def build(names: list[str] | None = None, dates: list[str] | None = None) -> dict:
-    """Raw -> clean for the whole history (or the given index names / dates)."""
+def build(names: list[str] | None = None, dates: list[str] | None = None,
+          own_totals: bool = True) -> dict:
+    """Raw -> clean for the whole history (or the given index names / dates).
+
+    With ``own_totals`` (the default) the turnover/volume/transactions come from
+    our own data (see :func:`turnover_overrides`) instead of sharehub's index
+    series, which serves intraday snapshots on some days.
+    """
     nt = read_raw(NT_SOURCE, names)
     sh = read_raw(SH_SOURCE, names)
     if dates:
@@ -560,27 +818,34 @@ def build(names: list[str] | None = None, dates: list[str] | None = None) -> dic
         sh = sh.filter(pl.col("trade_date").is_in(days))
     if dates:  # the daily analysis is a sharehub-shaped extra source
         sh = pl.concat([sh, read_raw_analysis(dates)], how="diagonal")
-    merged = merge_sources(nt, sh)
+    overrides = turnover_overrides(dates, names) if own_totals else None
+    merged = merge_sources(nt, sh, overrides=overrides)
     ok, bad = validate(merged)
     for year, part in by_year(bad):
         storage.write_rejects(part, TABLE, str(year))
     written = upsert(ok)
     per_index = {r["index_name"]: r["len"] for r in
                  ok.group_by("index_name").len().sort("index_name").to_dicts()}
+    per_source = {r["source"]: r["len"] for r in
+                  ok.group_by("source").len().sort("len", descending=True).to_dicts()}
     print(f"indices build: {ok.height} ok row(s) {written}, {bad.height} rejected "
           f"per_index={per_index}", flush=True)
+    print(f"  source mix: {per_source}", flush=True)
     return {"rows": ok.height, "rejected": bad.height, "per_index": per_index,
-            "written": written}
+            "per_source": per_source, "written": written}
 
 
 # ------------------------------------------------------------- daily top-up
 
-def topup(days: list[str], allow_fallback: bool = True) -> dict:
+def topup(days: list[str], allow_fallback: bool = True,
+          own_totals: bool = True) -> dict:
     """Fetch and store the indices for the given days (the daily path).
 
     sharehub's ``date-wise-analysis`` covers all 17 indices in one call per day;
-    when it fails, nepsetrading's history calls are the fallback. Only OHLC and
-    turnover/volume/transactions from sharehub are stored (no prev_close).
+    when it fails, nepsetrading's history calls are the fallback. The day's
+    turnover/volume/transactions are then replaced by our own correct values
+    (NEPSE from ``floorsheet_daily_totals``, the sub-indices from the clean
+    floorsheet day that was just accepted).
     """
     out: dict[str, object] = {"days": 0, "failed": 0, "fallback": 0, "rows": 0,
                               "errors": []}
@@ -618,7 +883,9 @@ def topup(days: list[str], allow_fallback: bool = True) -> dict:
         # Sharehub's OHLC is the fresh, final one for a day that just closed, so it
         # wins; nepsetrading's stored prev_close is kept (the previous session's
         # close never changes).
-        ok, bad = validate(merge_sources(nt, sh))
+        overrides = turnover_overrides(days) if own_totals else None
+        out["own_totals_rows"] = 0 if overrides is None else overrides.height
+        ok, bad = validate(merge_sources(nt, sh, overrides=overrides))
         for year, part in by_year(bad):
             storage.write_rejects(part, TABLE, str(year))
         out["rows"] = ok.height
@@ -769,6 +1036,30 @@ def verify(names: list[str] | None = None) -> dict:
             }
     except Exception as exc:  # noqa: BLE001
         rep["turnover_error"] = f"{type(exc).__name__}: {exc}"
+
+    # 4. the corrected sub-index rows against sharehub's (uncorrected) index
+    #    values: they should be identical except on the days we fixed.
+    try:
+        own = df.filter(pl.col("source").str.contains(OWN_LABEL))
+        if own.is_empty():
+            rep["subindex_check"] = {"own_rows": 0}
+        else:
+            sh_raw = read_raw(SH_SOURCE).select("index_name", "trade_date", "turnover")
+            k = own.select("index_name", "trade_date", "turnover").join(
+                sh_raw, on=["index_name", "trade_date"], how="inner", suffix="_sh")
+            dd = (k["turnover"] - k["turnover_sh"]).abs()
+            rep["subindex_check"] = {
+                "own_rows": own.height,
+                "days": own["trade_date"].n_unique(),
+                "first": str(own["trade_date"].min()), "last": str(own["trade_date"].max()),
+                "compared_with_sharehub": k.height,
+                "identical": int((dd <= 0.01).sum()),
+                "identical_rate": round(float((dd <= 0.01).mean()), 4) if k.height else None,
+                "corrected_rows": int((dd > 0.01).sum()),
+                "max_diff": float(dd.max()) if k.height else None,
+            }
+    except Exception as exc:  # noqa: BLE001
+        rep["subindex_error"] = f"{type(exc).__name__}: {exc}"
     return rep
 
 

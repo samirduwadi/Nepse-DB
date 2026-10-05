@@ -324,23 +324,23 @@ The market itself: daily OHLC, turnover, volume and transactions for NEPSE, the 
 | `low` | DOUBLE | index points |
 | `close` | DOUBLE | index points |
 | `prev_close` | DOUBLE | previous session's close (null before 2011 / unknown) |
-| `turnover` | DOUBLE | NPR (null before 2016-10-06) |
-| `volume` | BIGINT | shares (null before 2016-10-06) |
-| `transactions` | INTEGER | trade count (null before 2016-10-06) |
+| `turnover` | DOUBLE | NPR (our own totals; null before 2016-10-06) |
+| `volume` | BIGINT | shares (our own totals; null before 2016-10-06) |
+| `transactions` | INTEGER | trade count (our own totals; null before 2016-10-06) |
 | `index_id` | INTEGER | nepalstock index id; joins `sectors.nepse_index_id` |
 | `is_sub_index` | BOOLEAN | false for the 4 main indices |
-| `source` | VARCHAR | per field, e.g. `ohlc=nepsetrading,turnover=sharehub,prev_close=nepsetrading` |
+| `source` | VARCHAR | per field, e.g. `ohlc=nepsetrading,turnover=floorsheet_totals,prev_close=nepsetrading` |
 | `ingested_at` | TIMESTAMP WITH TIME ZONE | UTC |
 
 Example rows:
 
 | index_name | trade_date | open | high | low | close | prev_close | turnover | volume | transactions | index_id | is_sub_index | source | ingested_at |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| NEPSE | 2026-10-05 | 2586.23 | 2586.23 | 2558.35 | 2566.76 | 2587.25 | 3279509836.32 | 9003388 | 44777 | 58 | false | ohlc=nepsetrading,turnover=sharehub,prev_close=nepsetrading | 2026-10-05 23:41:09.429598+05:45 |
-| NEPSE | 2026-10-02 | 2592.26 | 2600.47 | 2582.36 | 2587.25 | 2599.15 | 3893060556.49 | 9635994 | 42697 | 58 | false | ohlc=nepsetrading,turnover=sharehub,prev_close=nepsetrading | 2026-10-05 23:41:09.429598+05:45 |
-| NEPSE | 2026-10-01 | 2597.55 | 2605.72 | 2589.12 | 2599.15 | 2598.89 | 4711793004.1 | 11510653 | 50512 | 58 | false | ohlc=nepsetrading,turnover=sharehub,prev_close=nepsetrading | 2026-10-05 23:41:09.429598+05:45 |
+| NEPSE | 2026-10-05 | 2586.23 | 2586.23 | 2558.35 | 2566.76 | 2587.25 | 3279509836.32 | 9003388 | 44777 | 58 | false | ohlc=nepsetrading,turnover=floorsheet_totals,prev_close=nepsetrading | 2026-10-06 00:51:25.137898+05:45 |
+| NEPSE | 2026-10-02 | 2592.26 | 2600.47 | 2582.36 | 2587.25 | 2599.15 | 4293774181.11 | 11912550 | 43685 | 58 | false | ohlc=nepsetrading,turnover=floorsheet_totals,prev_close=nepsetrading | 2026-10-06 00:51:25.137898+05:45 |
+| NEPSE | 2026-10-01 | 2597.55 | 2605.72 | 2589.12 | 2599.15 | 2598.89 | 4891876325.04 | 12065555 | 51745 | 58 | false | ohlc=nepsetrading,turnover=floorsheet_totals,prev_close=nepsetrading | 2026-10-06 00:51:25.137898+05:45 |
 
-Caveat: sharehub's index series disagrees with its own floorsheet totals on some days (2025+: 115 days for volume/transactions, 55 for turnover, always lower), so cross-check an index turnover against `floorsheet_daily_totals`.
+Turnover/volume/transactions come from our own data, not from sharehub's index series (which serves intraday snapshots on some days): NEPSE from `floorsheet_daily_totals` (`turnover=floorsheet_totals`) and the sub-indices from our own floorsheet, equity only (`turnover=own_floorsheet`). `SENSITIVE`/`FLOAT`/`SENFLOAT` and the sub-index days before 2023-06-27 (our floorsheet has gaps there) keep sharehub's values, and everything before 2016-10-06 is null. See `docs/SCHEMA.md` §5.
 
 ## Companies & fundamentals
 
@@ -359,6 +359,8 @@ Every symbol ever listed, including delisted ones: name, sector, type, shares, c
 | `name` | VARCHAR |  |
 | `sector` | VARCHAR | NEPSE sector |
 | `instrument_type` | VARCHAR | equity/mutual_fund/debenture/promoter/preferred |
+| `sector_id` | BIGINT | issuer sector, FK -> sectors.sector_id (null = unknown) |
+| `security_class` | VARCHAR | equity/promoter_share/mutual_fund/debenture/preference_share |
 | `listed_shares` | BIGINT | units listed |
 | `paid_up_capital` | DECIMAL(18,2) | NPR |
 | `face_value` | DOUBLE | NPR per share |
