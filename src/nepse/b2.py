@@ -74,8 +74,12 @@ def _md5(path: Path) -> str:
     return h.hexdigest()
 
 
-def months(years: list[int] | None) -> list[tuple[int, int, list[Path]]]:
-    """(year, month, day files) for every month with clean floorsheet data."""
+def months(years: list[int] | None,
+           only: set[tuple[int, int]] | None = None) -> list[tuple[int, int, list[Path]]]:
+    """(year, month, day files) for every month with clean floorsheet data.
+
+    ``only`` limits the result to those ``(year, month)`` pairs.
+    """
     out = []
     for ydir in sorted(SRC.glob("year=*")):
         y = int(ydir.name.split("=")[1])
@@ -83,7 +87,7 @@ def months(years: list[int] | None) -> list[tuple[int, int, list[Path]]]:
             continue
         for m in range(1, 13):
             files = sorted(ydir.glob(f"{y}-{m:02d}-*.parquet"))
-            if files:
+            if files and (only is None or (y, m) in only):
                 out.append((y, m, files))
     return out
 
@@ -110,8 +114,11 @@ def build_month(con, y: int, m: int, files: list[Path]) -> tuple[Path, tuple]:
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="nepse.b2")
     p.add_argument("--years", help="e.g. 2014,2015 (default: all)")
+    p.add_argument("--months", help="e.g. 2026-09,2026-10 (default: all months)")
     args = p.parse_args(argv)
     years = [int(y) for y in args.years.split(",")] if args.years else None
+    only = ({(int(a), int(b)) for a, b in (m.split("-") for m in args.months.split(","))}
+            if args.months else None)
 
     from boto3.s3.transfer import TransferConfig
 
@@ -122,7 +129,7 @@ def main(argv: list[str] | None = None) -> None:
     con.execute(f"SET memory_limit='1GB'; SET threads=2; SET enable_progress_bar=false; "
                 f"SET temp_directory='{tmpdir}'")
     etags = remote_etags(s3, bucket, "floorsheet/")
-    todo = months(years)
+    todo = months(years, only)
     print(f"b2 floorsheet -> {bucket}: {len(todo)} month(s), {len(etags)} already remote", flush=True)
     for y, m, files in todo:
         t0 = time.time()

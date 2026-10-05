@@ -136,6 +136,13 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                     help="Overwrite local changes / existing day files")
     sd.add_argument("--floorsheet-month", default=None, metavar="YYYY-MM",
                     help="Split that B2 month file into per-day clean files")
+    da = sub.add_parser("daily", help="Daily update: pending days -> floorsheet, prices, OHLCV, publish")
+    da.add_argument("--day", default=None, metavar="YYYY-MM-DD",
+                    help="Process only this day (forced, even if already done)")
+    da.add_argument("--no-publish", action="store_true", help="Skip B2 / sync-up / MotherDuck")
+    da.add_argument("--no-restore", action="store_true", help="Skip the B2 state and month restore")
+    da.add_argument("--dry-run", action="store_true",
+                    help="Print the pending days and exit (no restore, no writes)")
     sub.add_parser("status", help="Show ingest log + clean row counts")
     return p.parse_args(argv)
 
@@ -936,6 +943,12 @@ def main(argv: list[str] | None = None) -> None:
         from nepse import sync
 
         sync.run(args.cmd, args)
+    elif args.cmd == "daily":
+        from nepse import daily
+
+        code = daily.run(args)
+        if code:
+            raise SystemExit(code)
     elif args.cmd == "status":
         cmd_status()
 

@@ -237,14 +237,25 @@ def _rights_ratio(ratio: str | None) -> float | None:
 
 
 def trading_dates(clean_daily_available: bool = True, symbol: str | None = None) -> list[dt.date]:
-    """Trading calendar: our floorsheet days (union across symbols)."""
+    """Trading calendar: our floorsheet days (union across symbols).
+
+    The union of the floorsheet day files and ``ohlcv_floorsheet`` (derived
+    from every floorsheet day), so a partial floorsheet on disk (the GitHub
+    runner restores only the current month) gives the same calendar.
+    """
     floor = Path(config.CLEAN_DIR) / "floorsheet"
     if clean_daily_available and floor.exists():
+        days: set[dt.date] = set()
         files = sorted(floor.glob("year=*/*.parquet"))
         if files:
-            return sorted(set(
-                pl.read_parquet(files, columns=["trade_date"])["trade_date"].unique()
-                .to_list()))
+            days.update(pl.read_parquet(files, columns=["trade_date"])["trade_date"]
+                        .unique().to_list())
+        derived = sorted((Path(config.CLEAN_DIR) / "ohlcv_floorsheet").glob("year=*/data.parquet"))
+        if derived:
+            days.update(pl.read_parquet(derived, columns=["trade_date"])["trade_date"]
+                        .unique().to_list())
+        if days:
+            return sorted(days)
     if symbol:
         p = nt_path(symbol, NT_UNADJUSTED)
         if p.exists():

@@ -133,6 +133,41 @@ def build_floorsheet_year(year: int, ingested_at: dt.datetime) -> dict:
     return {"year": year, "days": n_days, "rows": out.height}
 
 
+def update_floorsheet_days(days: list[dt.date], ingested_at: dt.datetime) -> dict:
+    """Incremental ``build_floorsheet_year``: replace only ``days`` in the year files.
+
+    Rows of other days are kept untouched, so it also works when only a few
+    day files are on disk (the GitHub runner restores just the current month).
+    The result equals a full rebuild for the replaced days; ``ingested_at`` of
+    the kept rows is unchanged.
+    """
+    by_year: dict[int, list[dt.date]] = {}
+    for d in sorted(set(days)):
+        by_year.setdefault(d.year, []).append(d)
+    stats = {"days": 0, "rows": 0}
+    for year, ydays in by_year.items():
+        dest = config.CLEAN_DIR / FLOORSHEET_TABLE / f"year={year}" / "data.parquet"
+        old = pl.read_parquet(dest) if dest.exists() else None
+        parts: list[pl.DataFrame] = []
+        for d in ydays:
+            path = storage.clean_day_path("floorsheet", year, d.isoformat())
+            if not path.exists():
+                continue
+            got = floorsheet_day_to_ohlcv(pl.read_parquet(path), ingested_at)
+            stats["days"] += 1
+            if not got.is_empty():
+                parts.append(got)
+                stats["rows"] += got.height
+        if old is not None:
+            parts = [old.filter(~pl.col("trade_date").is_in(ydays))] + [
+                f.select(old.columns).cast(old.schema) for f in parts]  # type: ignore[arg-type]
+        if not parts:
+            continue
+        out = pl.concat(parts, how="diagonal").sort(["symbol", "trade_date"])
+        storage._atomic_write(out, dest)
+    return stats
+
+
 def read_floorsheet_derived(years: list[int] | None = None) -> pl.DataFrame:
     base = config.CLEAN_DIR / FLOORSHEET_TABLE
     if years is None:
@@ -446,8 +481,13 @@ def build_symbols(symbols_list: list[str], ingested_at: dt.datetime) -> dict:
     return counts
 
 
-def build_adjusted_ref(symbols_list: list[str], ingested_at: dt.datetime) -> int:
-    """Normalize nepsetrading adjusted series to one reference file."""
+def build_adjusted_ref(symbols_list: list[str], ingested_at: dt.datetime,
+                       partial: bool = False) -> int:
+    """Normalize nepsetrading adjusted series to one reference file.
+
+    ``partial=True`` (a subset of symbols, as the daily update passes) replaces
+    only those symbols' rows and keeps the rest of the file.
+    """
     frames = []
     for sym in symbols_list:
         p = _raw_dir("nepsetrading") / "prices_adjusted" / f"{sym}.parquet"
@@ -471,9 +511,30 @@ def build_adjusted_ref(symbols_list: list[str], ingested_at: dt.datetime) -> int
     out = symbols.resolve_as_traded(out, None)
     out = out.unique(subset=["symbol", "trade_date"], keep="first").sort(["symbol", "trade_date"])
     out = out.with_columns(pl.lit(ingested_at).alias("ingested_at")).select(list(ADJ_SCHEMA))
+    out = out.cast(ADJ_SCHEMA)  # type: ignore[arg-type]
     dest = config.CLEAN_DIR / ADJ_TABLE / "data.parquet"
-    storage._atomic_write(out.cast(ADJ_SCHEMA), dest)  # type: ignore[arg-type]
+    if partial and dest.exists():
+        # A subset of symbols: keep every other symbol's rows from the file.
+        old = pl.read_parquet(dest)
+        out = (pl.concat([old.filter(~pl.col("symbol").is_in(out["symbol"].unique().to_list())), out],
+                         how="diagonal")
+               .sort(["symbol", "trade_date"]))
+    storage._atomic_write(out, dest)
     return out.height
+
+
+def with_history_partners(symbols_list: list[str]) -> list[str]:
+    """Add the old/new partner of every renamed symbol (``symbol_history``), sorted.
+
+    A subset build must see both names of a rename, as the full build does, or
+    the old name's rows (resolved from the new name's file) would replace the
+    old name's own series.
+    """
+    out = set(symbols_list)
+    for e in symbols.load().to_dicts():
+        if e["old_symbol"] in out or e["new_symbol"] in out:
+            out.update((e["old_symbol"], e["new_symbol"]))
+    return sorted(out)
 
 
 def all_price_symbols() -> list[str]:

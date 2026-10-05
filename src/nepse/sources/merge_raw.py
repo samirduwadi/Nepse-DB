@@ -6,7 +6,7 @@ Higher-priority layers overwrite lower ones on overlap; lower layers only add
 IDs the day doesn't have yet (so a chukul re-download never clobbers sharehub
 values). Mismatches are counted per field.
 
-Value priority: akt8 = sharehub > chukul > merolagani > viking. The ``source``
+Value priority: akt8 = sharehub > nepsetrading > chukul > merolagani > viking. The ``source``
 label is the sorted contributors joined with ``+``.
 ``nepse merge-chukul`` is an alias for ``merge-raw --sources chukul``.
 
@@ -21,6 +21,7 @@ import polars as pl
 
 from nepse import config, ingest_log, schema, storage
 from nepse.sources import chukul
+from nepse.sources import nepsetrading as nt_mod
 from nepse.sources import sharehub as sharehub_mod
 from nepse.sources.archives import load_akt8_day
 from nepse.sources.chukul_merge import to_canonical as chukul_to_canonical
@@ -32,11 +33,17 @@ PRIORITY: dict[str, int] = {
     "viking303": 2,
     "merolagani": 3,
     "chukul": 4,
-    "sharehub": 5,
-    "akt8_tradedata": 5,
+    "nepsetrading": 5,
+    "sharehub": 6,
+    "akt8_tradedata": 6,
 }
 
-MERGE_SOURCES = ("chukul", "sharehub")
+MERGE_SOURCES = ("chukul", "sharehub", "nepsetrading")
+
+
+def _manifest_module(source: str):  # noqa: ANN202
+    """Raw downloader module (manifest owner) of a merge source."""
+    return {"chukul": chukul, "sharehub": sharehub_mod, "nepsetrading": nt_mod}[source]
 
 
 def _sharehub_canonical(path: Path, ingested_at: dt.datetime) -> pl.DataFrame:
@@ -57,13 +64,16 @@ def canonicalize(source: str, day: dt.date, ingested_at: dt.datetime) -> pl.Data
         if not path.exists():
             return None
         return _sharehub_canonical(path, ingested_at)
+    if source == "nepsetrading":
+        from nepse.sources.replace_2024 import to_canonical_nt  # lazy: it imports this module
+
+        return to_canonical_nt(day, ingested_at)
     raise ValueError(f"unknown merge source: {source}")
 
 
 def manifest_row(source: str, key: str) -> dict | None:
     """Manifest row for one day, or None when the source never fetched it."""
-    mod = chukul if source == "chukul" else sharehub_mod
-    manifest = mod.read_manifest()
+    manifest = _manifest_module(source).read_manifest()
     if manifest.is_empty():
         return None
     rows = manifest.filter(pl.col("date") == key).to_dicts()
@@ -143,8 +153,7 @@ def merge_candidates(
     """
     manifests: dict[str, pl.DataFrame] = {}
     for src in sources:
-        mod = chukul if src == "chukul" else sharehub_mod
-        m = mod.read_manifest()
+        m = _manifest_module(src).read_manifest()
         if not m.is_empty():
             m = m.filter(pl.col("status").is_in(["done", "empty"]))
             if from_date:

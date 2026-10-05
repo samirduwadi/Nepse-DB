@@ -10,6 +10,7 @@ holiday list (``nepse_holidays``, STEP6G). The rule is only valid from
 from __future__ import annotations
 
 import datetime as dt
+from decimal import Decimal
 
 import polars as pl
 
@@ -126,3 +127,38 @@ def session_final(day: dt.date, status: tuple[str, dt.datetime] | None = None) -
         and as_of.date() == day
         and as_of.time() >= config.SESSION_FINAL_TIME
     )
+
+
+def parse_market_summary(payload: object) -> tuple[int, int, Decimal]:
+    """nepalstock market-summary list -> ``(trades, quantity, amount)``.
+
+    Total Transactions = trades, Total Traded Shares = quantity, Total
+    Turnover = amount. Raises ``ValueError`` when a figure is missing.
+    """
+    if not isinstance(payload, list):
+        raise ValueError(f"market-summary payload is not a list: {type(payload)}")
+    by_name = {str(r.get("detail", "")).strip().lower(): r.get("value") for r in payload}
+
+    def pick(prefix: str) -> object:
+        for name, value in by_name.items():
+            if name.startswith(prefix) and value is not None:
+                return value
+        raise ValueError(f"market-summary has no {prefix!r}")
+
+    return (int(float(pick("total transactions"))),
+            int(float(pick("total traded shares"))),
+            Decimal(str(pick("total turnover"))).quantize(Decimal("0.01")))
+
+
+def market_summary(client=None) -> tuple[int, int, Decimal]:  # noqa: ANN001
+    """nepalstock market-summary endpoint (the latest session's totals)."""
+    from nepse.sources.holidays import NepalstockClient
+
+    own = client is None
+    client = client or NepalstockClient()
+    try:
+        payload = client.get_json("/api/nots/market-summary/")
+    finally:
+        if own:
+            client.close()
+    return parse_market_summary(payload)

@@ -155,12 +155,17 @@ def _one_with_store(symbol: str, series: str, limiter, tracker,
 
 def run_all(symbols: list[str], workers: int, rate: float,
             rss_every: int = 10, rss_limit_mb: float = 800,
-            client_factory=_client, series_list=SERIES) -> dict:
+            client_factory=_client, series_list=SERIES,
+            refresh_before: dt.date | None = None) -> dict:
     m = pc.read_manifest(SOURCE, MANIFEST_SCHEMA)
     done = set()
     if not m.is_empty():
-        done = set(m.filter(pl.col("status").is_in(["done", "empty"]))
-                   .select(["symbol", "series"]).iter_rows())
+        m = m.filter(pl.col("status").is_in(["done", "empty"]))
+        if refresh_before is not None:
+            start = dt.datetime(refresh_before.year, refresh_before.month,
+                                refresh_before.day, tzinfo=dt.timezone.utc)
+            m = m.filter(pl.col("fetched_at") >= start)
+        done = set(m.select(["symbol", "series"]).iter_rows())
     tasks = [(s, ser) for s in symbols for ser in series_list if (s, ser) not in done]
     print(f"nepsetrading_prices: {len(tasks)} task(s) to fetch "
           f"({len(symbols) * len(series_list) - len(tasks)} skipped), "
@@ -224,10 +229,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--rss-limit-mb", type=float, default=800)
     p.add_argument("--symbols", nargs="*", default=None)
     p.add_argument("--series", nargs="*", choices=list(SERIES), default=list(SERIES))
+    p.add_argument("--refresh-before", type=dt.date.fromisoformat, default=None,
+                   help="refetch symbols last fetched before this date (UTC)")
     args = p.parse_args(argv)
     symbols = args.symbols or sorted(pc.floorsheet_symbols())
     out = run_all(symbols, args.workers, args.rate, args.rss_every, args.rss_limit_mb,
-                  series_list=tuple(args.series))
+                  series_list=tuple(args.series), refresh_before=args.refresh_before)
     if out.get("exit_code") == pc.EXIT_RSS_GUARD:
         raise SystemExit(pc.EXIT_RSS_GUARD)
 

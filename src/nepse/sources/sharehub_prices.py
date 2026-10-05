@@ -143,8 +143,9 @@ def rows_to_frame(symbol: str, rows: list[dict], fetched_at: dt.datetime) -> pl.
 
 
 def run_all(symbols: list[str], workers: int, rate: float, rss_every: int = 10,
-            rss_limit_mb: float = 800, client_factory=_client) -> dict:
-    done = pc.manifest_done_symbols(SOURCE, MANIFEST_SCHEMA)
+            rss_limit_mb: float = 800, client_factory=_client,
+            refresh_before: dt.date | None = None) -> dict:
+    done = pc.manifest_done_symbols(SOURCE, MANIFEST_SCHEMA, since=refresh_before)
     todo = [s for s in symbols if s not in done]
     print(f"sharehub_prices: {len(todo)} symbol(s) to fetch ({len(symbols) - len(todo)} skipped), "
           f"workers={workers}, rate={rate}/s", flush=True)
@@ -242,9 +243,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--rss-limit-mb", type=float, default=800)
     p.add_argument("--symbols", nargs="*", default=None,
                    help="explicit symbol list (default: floorsheet union)")
+    p.add_argument("--refresh-before", type=dt.date.fromisoformat, default=None,
+                   help="refetch symbols last fetched before this date (UTC)")
     args = p.parse_args(argv)
     symbols = args.symbols or sorted(pc.floorsheet_symbols())
-    out = run_all(symbols, args.workers, args.rate, args.rss_every, args.rss_limit_mb)
+    out = run_all(symbols, args.workers, args.rate, args.rss_every, args.rss_limit_mb,
+                  refresh_before=args.refresh_before)
     if out.get("exit_code") == pc.EXIT_RSS_GUARD:
         raise SystemExit(pc.EXIT_RSS_GUARD)
 

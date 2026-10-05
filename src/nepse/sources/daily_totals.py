@@ -231,6 +231,21 @@ def existing_dates(source: str) -> set[dt.date]:
     return set(df.get_column("trade_date").to_list()) if not df.is_empty() else set()
 
 
+def remove_dates(source: str, days: list[dt.date]) -> int:
+    """Delete the stored rows for ``days`` (a re-fetch replaces them). Returns the count."""
+    cur = read_existing(source)
+    if cur.is_empty():
+        return 0
+    keep = cur.filter(~pl.col("trade_date").is_in(days))
+    removed = cur.height - keep.height
+    if removed:
+        path = _table_path(source)
+        tmp = str(path) + ".tmp"
+        keep.write_parquet(tmp)
+        os.replace(tmp, path)
+    return removed
+
+
 def flush_batch(source: str, rows: list[tuple[dt.date, int, int, Decimal]]) -> None:
     """Append one batch and rewrite the file atomically (PK: trade_date)."""
     if not rows:
