@@ -5,7 +5,7 @@ The formal rules (keys, checks, source mappings) live in `docs/SCHEMA.md`. Live 
 
 ## Index
 
-- **Trades:** [`floorsheet`](#floorsheet) (102,337,948), [`floorsheet_daily_totals`](#floorsheet_daily_totals) (5,304), [`brokers`](#brokers) (92)
+- **Trades:** [`floorsheet`](#floorsheet) (102,337,948), [`floorsheet_daily_totals`](#floorsheet_daily_totals) (5,304), [`market_summary_daily`](#market_summary_daily) (232), [`brokers`](#brokers) (92)
 - **Prices:** [`indices_daily`](#indices_daily) (51,964), [`ohlcv_daily`](#ohlcv_daily) (645,937), [`ohlcv_adjusted`](#ohlcv_adjusted) (645,937), [`adjustment_factors`](#adjustment_factors) (1,948), [`ohlcv_floorsheet`](#ohlcv_floorsheet) (583,900), [`ohlcv_adjusted_ref`](#ohlcv_adjusted_ref) (590,847), [`ohlcv_disagreements`](#ohlcv_disagreements) (132,111)
 - **Companies & fundamentals:** [`companies`](#companies) (905), [`fundamentals_quarterly`](#fundamentals_quarterly) (4,281), [`dividends`](#dividends) (2,492), [`corporate_actions`](#corporate_actions) (1,940), [`symbol_history`](#symbol_history) (1)
 - **Calendar & pipeline:** [`nepse_holidays`](#nepse_holidays) (1,886), [`ingest_log`](#ingest_log) (3,895)
@@ -68,6 +68,35 @@ Example rows:
 | nepsetrading | 2026-10-05 | 44777 | 9003388 | 3279509836.32 | 2026-10-05 16:41:33.486694+05:45 |
 | sharehub | 2026-10-05 | 44777 | 9003388 | 3279509836.32 | 2026-10-05 16:41:30.164407+05:45 |
 | sharehub | 2026-10-04 | 0 | 0 | 0.00 | 2026-10-05 16:41:30.164407+05:45 |
+
+<a id="market_summary_daily"></a>
+### market_summary_daily
+
+NEPSE's own daily summary: turnover, shares, transactions, scrips and (only for days we snapshotted ourselves) market and float market cap. Backfill is 1 year; the cap columns fill in from now on.
+
+- **One row per:** one trade date
+- **Rows:** 232 (2025-10-07 .. 2026-10-05)
+- **Stored in:** Local (B2 · MotherDuck on publish)
+
+| Column | Type | Meaning |
+|---|---|---|
+| `trade_date` | DATE | PK |
+| `turnover` | DECIMAL(18,2) | Total Turnover, NPR |
+| `traded_shares` | BIGINT | Total Traded Shares |
+| `transactions` | INTEGER | Total Transactions |
+| `scrips_traded` | INTEGER | Total Scrips Traded |
+| `market_cap` | DECIMAL(20,2) | Total Market Capitalization; null for backfilled days |
+| `float_market_cap` | DECIMAL(20,2) | Total Float Market Capitalization; null for backfilled days |
+| `source` | VARCHAR | `nepalstock` |
+| `fetched_at` | TIMESTAMP WITH TIME ZONE | UTC |
+
+Example rows:
+
+| trade_date | turnover | traded_shares | transactions | scrips_traded | market_cap | float_market_cap | source | fetched_at |
+|---|---|---|---|---|---|---|---|---|
+| 2026-10-05 | 3279509836.32 | 9003388 | 44777 | 359 | 4415138034376.50 | 1496084453662.90 | nepalstock | 2026-10-05 22:40:40.25234+05:45 |
+| 2026-10-02 | 4293774181.11 | 11912550 | 43685 | 356 | null | null | nepalstock | 2026-10-06 00:05:11.501103+05:45 |
+| 2026-10-01 | 4891876325.04 | 12065555 | 51745 | 353 | null | null | nepalstock | 2026-10-06 00:05:11.501103+05:45 |
 
 <a id="brokers"></a>
 ### brokers

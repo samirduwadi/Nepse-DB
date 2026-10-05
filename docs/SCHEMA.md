@@ -227,5 +227,20 @@ Raw stays source-shaped at `data/raw/<source>/<table>/<key>.parquet`; clean is o
 | ingested_at | TIMESTAMP | no | UTC | `2026-10-05T18:00:00Z` |
 - PK `sector_id`. 12 issuer sectors (nepalstock `/api/nots/sector`) + 4 extra classes: 900 Mutual Fund (sub-index MUTUAL, nepse_index_id 66, sharehub 16), 901 Corporate Debenture, 902 Promoter Share, 903 Preference Share (no sub-index for the last three).
 - Map: nepalstock `nots/sector`→rows; `nots/company/list`+`nots/security/{id}`+`nots/security?nonDelisted=false`→`companies.sector_id`; sharehub `/data/api/v1/index`→`sharehub_index_id`.
+## 14. market_summary_daily — NEPSE's own daily summary; grain: one row per trade date
+| name | type | null | description | example |
+|---|---|---|---|---|
+| trade_date | DATE | no | PK | `2026-10-05` |
+| turnover | DECIMAL(18,2) | no | Total Turnover, NPR | `3279509836.32` |
+| traded_shares | BIGINT | no | Total Traded Shares | `9003388` |
+| transactions | INTEGER | no | Total Transactions | `44777` |
+| scrips_traded | INTEGER | no | Total Scrips Traded | `359` |
+| market_cap | DECIMAL(20,2) | yes | Total Market Capitalization; null for backfilled days (not served) | `4415138034376.50` |
+| float_market_cap | DECIMAL(20,2) | yes | Total Float Market Capitalization; null for backfilled days | `1496084453662.90` |
+| source | VARCHAR | no | `nepalstock` | `nepalstock` |
+| fetched_at | TIMESTAMP | no | UTC | `2026-10-05T16:55:40Z` |
+- PK `trade_date`. Stored at `data/clean/market_summary_daily/data.parquet`, rewritten atomically; the daily job upserts the same date, keeping whichever row has a market cap.
+- Backfill (nepalstock `GET /api/nots/market-summary-history`) is 232 rows = 2025-10-07..2026-10-05 and ignores `page/size/limit`, so one year is the full depth; market cap for those days cannot be recovered and stays null (sharehub `date-wise-market-summary`/`date-wise-market-cap` return 404). Market cap is collected only from `GET /api/nots/market-summary/` snapshotted after each accepted session, so it accumulates from now on.
+- Cross-check: `turnover/traded_shares/transactions` must equal `floorsheet_daily_totals` (nepalstock, else sharehub, else nepsetrading) on the same day, turnover within 0.01. 229/232 days match (2026-03-26, 2026-07-29, 2026-09-16 differ by exactly one trade; sharehub and nepsetrading agree with each other there).
 ## Open decisions (deferred)
 - Corporate-action dedup across yonepse/merolagani/sharesansar needs an ID scheme; proposed PK may collide on re-opened issues. Low priority, deferred.

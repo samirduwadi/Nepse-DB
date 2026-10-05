@@ -47,7 +47,8 @@ NT_RATE = 8.0
 EXIT_OK, EXIT_VERIFY, EXIT_ERROR = 0, 1, 2
 PUBLISH_TABLES = ("floorsheet_daily_totals", "nepse_holidays", "ohlcv_daily",
                   "ohlcv_adjusted", "adjustment_factors", "ohlcv_floorsheet",
-                  "ohlcv_disagreements", "ohlcv_adjusted_ref", "indices_daily")
+                  "ohlcv_disagreements", "ohlcv_adjusted_ref", "indices_daily",
+                  "market_summary_daily")
 NTFY_URL = "https://ntfy.sh"
 
 
@@ -459,21 +460,38 @@ def publish(days: list[dt.date], tables: list[str]) -> None:
 
 # --------------------------------------------------------------------- run
 
+def store_today_summary(today: dt.date, payload: object | None,
+                        accepted: list[dt.date], rep: Report) -> None:
+    """Upsert today's official market-summary row, only when today is accepted."""
+    if payload is None or today not in accepted:
+        return
+    from nepse.sources import market_summary as ms
+
+    try:
+        ms.write_snapshot(today, payload)
+        log(f"market_summary_daily: stored {today}")
+    except Exception as exc:  # noqa: BLE001 - a warning, not a stop
+        rep.warn(f"market_summary_daily {today}: {type(exc).__name__}: {exc}")
+
+
 def _plan(args: argparse.Namespace, rep: Report
-          ) -> tuple[dt.date, list[dt.date], tuple[int, int, Decimal] | None]:
-    """Refresh the calendar and return ``(today, pending days, nepalstock summary)``."""
+          ) -> tuple[dt.date, list[dt.date],
+                     tuple[int, int, Decimal] | None, object | None]:
+    """Refresh the calendar; return today, pending days, summary, raw payload."""
     from nepse.sources.holidays import NepalstockClient
 
     today = today_npt()
     if not args.dry_run:
         refresh_holidays(today.year)
     summary = None
+    payload = None
     final = False
     client = NepalstockClient()
     try:
         try:
             status = calendar.market_status(client)
-            summary = calendar.market_summary(client)
+            payload = client.get_json("/api/nots/market-summary/")
+            summary = calendar.parse_market_summary(payload)
             final = calendar.session_final(today, status) and summary[0] > 0
             log(f"market status {status[0]} as of {status[1]}; "
                 f"summary trades={summary[0]} -> today final: {final}")
@@ -482,15 +500,15 @@ def _plan(args: argparse.Namespace, rep: Report
     finally:
         client.close()
     if args.day:
-        return today, [dt.date.fromisoformat(args.day)], summary
+        return today, [dt.date.fromisoformat(args.day)], summary, payload
     done = done_days(ingest_log.read_all())
-    return today, pending_days(today, done, calendar.holidays(), final), summary
+    return today, pending_days(today, done, calendar.holidays(), final), summary, payload
 
 
 def _run(args: argparse.Namespace, rep: Report) -> None:
     if not (args.no_restore or args.dry_run):
         restore_state()
-    today, days, summary = _plan(args, rep)
+    today, days, summary, payload = _plan(args, rep)
     log("pending: " + (", ".join(d.isoformat() for d in days) or "none"))
     if args.dry_run or not days:
         return
@@ -498,6 +516,7 @@ def _run(args: argparse.Namespace, rep: Report) -> None:
         restore_months(days)
     refresh_totals(days, today, summary, rep)
     accepted = [d for d in days if process_day(d, rep)]
+    store_today_summary(today, payload, accepted, rep)
     if not accepted:
         return
     update_indices(accepted, rep)
