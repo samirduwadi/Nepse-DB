@@ -1,0 +1,62 @@
+name: keycheck
+
+# Checks every GitHub secret the daily job needs, without changing data:
+# MotherDuck (read one count), B2 (write + read + delete a tiny test object),
+# ntfy (one test notification). Manual start only.
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
+      B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+      B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
+      B2_BUCKET: ${{ secrets.B2_BUCKET }}
+      B2_ENDPOINT: ${{ secrets.B2_ENDPOINT }}
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --python 3.12
+      - name: Check secrets
+        shell: uv run python {0}
+        run: |
+          import os, httpx
+          from nepse import b2, cloud
+          ok = True
+
+          def report(name, fn):
+              global ok
+              try:
+                  print(f"{name}: OK ({fn()})")
+              except Exception as e:  # never print secret values, only the error type
+                  ok = False
+                  print(f"{name}: FAILED ({type(e).__name__}: {str(e)[:150]})")
+
+          def motherduck():
+              con = cloud.connect("nepse")
+              return f"ohlcv_daily rows = {con.execute('SELECT count(*) FROM nepse.ohlcv_daily').fetchone()[0]}"
+
+          def b2_write():
+              s3, bucket = b2.client()
+              key = "state/_keycheck.txt"
+              s3.put_object(Bucket=bucket, Key=key, Body=b"keycheck")
+              body = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+              s3.delete_object(Bucket=bucket, Key=key)
+              assert body == b"keycheck"
+              return "write, read and delete of a test object"
+
+          def ntfy():
+              topic = os.environ["NTFY_TOPIC"]
+              assert topic, "NTFY_TOPIC is empty"
+              r = httpx.post(f"https://ntfy.sh/{topic}", content="Key check: GitHub secrets OK",
+                             headers={"Title": "NEPSE keycheck"}, timeout=30)
+              r.raise_for_status()
+              return f"HTTP {r.status_code}, check your phone"
+
+          for name, fn in [("MotherDuck", motherduck), ("B2", b2_write), ("ntfy", ntfy)]:
+              report(name, fn)
+          raise SystemExit(0 if ok else 1)
