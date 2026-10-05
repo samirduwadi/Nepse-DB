@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import datetime as dt
 import os
 import re
 import time
@@ -239,11 +240,11 @@ def _handle_block(limiter, tracker, what: str) -> None:
 
 def run_all(symbols: list[str], workers: int, rate: float = 4.0,
             rss_every: int = 10, rss_limit_mb: float = 800,
-            client_factory=_client) -> dict:
+            client_factory=_client, refresh_before: dt.date | None = None) -> dict:
     if workers > 4:
         print("merolagani_company: capping workers at 4 (site protection)", flush=True)
         workers = 4
-    done = pc.manifest_done_symbols(SOURCE, MANIFEST_SCHEMA)
+    done = pc.manifest_done_symbols(SOURCE, MANIFEST_SCHEMA, since=refresh_before)
     todo = [s for s in symbols if s not in done]
     print(f"merolagani_company: {len(todo)} symbol(s) to fetch "
           f"({len(symbols) - len(todo)} skipped), workers={workers}, rate={rate}/s", flush=True)
@@ -302,9 +303,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--rss-every", type=int, default=10)
     p.add_argument("--rss-limit-mb", type=float, default=800)
     p.add_argument("--symbols", nargs="*", default=None)
+    p.add_argument("--refresh-before", type=dt.date.fromisoformat, default=None,
+                   help="refetch symbols last fetched before this date (YYYY-MM-DD)")
     args = p.parse_args(argv)
     symbols = args.symbols or yonepse.symbol_universe()
-    out = run_all(symbols, args.workers, args.rate, args.rss_every, args.rss_limit_mb)
+    out = run_all(symbols, args.workers, args.rate, args.rss_every, args.rss_limit_mb,
+                  refresh_before=args.refresh_before)
     if out.get("exit_code") == pc.EXIT_RSS_GUARD:
         raise SystemExit(pc.EXIT_RSS_GUARD)
 

@@ -95,11 +95,21 @@ def append_manifest(source: str, row: dict, schema_map: dict[str, pl.DataType],
 
 
 def manifest_done_symbols(source: str,
-                          schema_map: dict[str, pl.DataType]) -> set[str]:
+                          schema_map: dict[str, pl.DataType],
+                          since: dt.date | None = None) -> set[str]:
+    """Symbols whose latest manifest row is done/empty.
+
+    With ``since``, the row's ``fetched_at`` must also be on or after that
+    date (UTC); older rows count as stale and are fetched again.
+    """
     m = read_manifest(source, schema_map)
     if m.is_empty():
         return set()
-    return set(m.filter(pl.col("status").is_in(["done", "empty"]))["symbol"].to_list())
+    m = m.filter(pl.col("status").is_in(["done", "empty"]))
+    if since is not None:
+        start = dt.datetime(since.year, since.month, since.day, tzinfo=dt.timezone.utc)
+        m = m.filter(pl.col("fetched_at") >= start)
+    return set(m["symbol"].to_list())
 
 
 def floorsheet_symbols() -> set[str]:

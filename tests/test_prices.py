@@ -185,3 +185,24 @@ def test_rate_limiter_paces_and_pauses() -> None:
 
 def test_rss_exit_code_constant() -> None:
     assert pc.EXIT_RSS_GUARD == 75
+
+
+def test_manifest_done_symbols_since(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "RAW_DIR", tmp_path)
+    schema_map = pc.manifest_schema()
+    utc = dt.timezone.utc
+
+    def row(sym, status, when):
+        return {"symbol": sym, "rows": 1, "first_date": None, "last_date": None,
+                "status": status, "error": None, "fetched_at": when}
+
+    old = dt.datetime(2026, 9, 24, 12, tzinfo=utc)
+    new = dt.datetime(2026, 10, 5, 0, 0, tzinfo=utc)
+    for sym, status, when in [("OLD", "done", old), ("NEW", "done", new),
+                              ("EMP", "empty", old), ("BAD", "failed", new)]:
+        pc.append_manifest("src", row(sym, status, when), schema_map)
+    assert pc.manifest_done_symbols("src", schema_map) == {"OLD", "NEW", "EMP"}
+    since = dt.date(2026, 10, 5)
+    assert pc.manifest_done_symbols("src", schema_map, since=since) == {"NEW"}
+    assert pc.manifest_done_symbols("src", schema_map, since=dt.date(2026, 9, 24)) == {
+        "OLD", "NEW", "EMP"}

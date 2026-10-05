@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import datetime as dt
 import html as html_lib
 import json
 import os
@@ -40,15 +41,6 @@ MANIFEST_SCHEMA = pc.manifest_schema()
 
 # 404 = the site has no page for this symbol (delisted/merged, promoter shares).
 # That is "empty", not a failure (STEP6B): it must not be retried forever.
-def _manifest_file() -> Path:
-    """company_manifest.parquet (renamed from prices_manifest.parquet, 2026-09-24)."""
-    path = Path(config.RAW_DIR) / SOURCE / "company_manifest.parquet"
-    if not path.exists():
-        legacy = Path(config.RAW_DIR) / SOURCE / "prices_manifest.parquet"
-        if legacy.exists():
-            os.replace(legacy, path)
-    return path
-
 _DATA_PAGE_RE = re.compile(r'id="nepse_app_content"[^>]*data-page="([^"]+)"', re.S)
 
 
@@ -163,9 +155,8 @@ def _one_with_store(symbol: str, limiter, tracker, client_factory):
 
 def run_all(symbols: list[str], workers: int, rate: float = DEFAULT_RATE,
             rss_every: int = 10, rss_limit_mb: float = 800,
-            client_factory=_client) -> dict:
-    _manifest_file()  # rename prices_manifest.parquet -> company_manifest.parquet
-    done = pc.manifest_done_symbols(SOURCE, MANIFEST_SCHEMA)
+            client_factory=_client, refresh_before: dt.date | None = None) -> dict:
+    done = pc.manifest_done_symbols(SOURCE, MANIFEST_SCHEMA, since=refresh_before)
     todo = [s for s in symbols if s not in done]
     print(f"nepsealpha: {len(todo)} symbol(s) to fetch ({len(symbols) - len(todo)} skipped), "
           f"workers={workers}, rate={rate}/s", flush=True)
@@ -223,9 +214,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--rss-every", type=int, default=10)
     p.add_argument("--rss-limit-mb", type=float, default=800)
     p.add_argument("--symbols", nargs="*", default=None)
+    p.add_argument("--refresh-before", type=dt.date.fromisoformat, default=None,
+                   help="refetch symbols last fetched before this date (YYYY-MM-DD)")
     args = p.parse_args(argv)
     symbols = args.symbols or yonepse.symbol_universe()
-    out = run_all(symbols, args.workers, args.rate, args.rss_every, args.rss_limit_mb)
+    out = run_all(symbols, args.workers, args.rate, args.rss_every, args.rss_limit_mb,
+                  refresh_before=args.refresh_before)
     if out.get("exit_code") == pc.EXIT_RSS_GUARD:
         raise SystemExit(pc.EXIT_RSS_GUARD)
 
