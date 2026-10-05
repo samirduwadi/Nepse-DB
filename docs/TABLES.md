@@ -6,7 +6,7 @@ The formal rules (keys, checks, source mappings) live in `docs/SCHEMA.md`. Live 
 ## Index
 
 - **Trades:** [`floorsheet`](#floorsheet) (102,337,948), [`floorsheet_daily_totals`](#floorsheet_daily_totals) (5,304), [`brokers`](#brokers) (92)
-- **Prices:** [`ohlcv_daily`](#ohlcv_daily) (645,937), [`ohlcv_adjusted`](#ohlcv_adjusted) (645,937), [`adjustment_factors`](#adjustment_factors) (1,948), [`ohlcv_floorsheet`](#ohlcv_floorsheet) (583,900), [`ohlcv_adjusted_ref`](#ohlcv_adjusted_ref) (590,847), [`ohlcv_disagreements`](#ohlcv_disagreements) (132,111)
+- **Prices:** [`indices_daily`](#indices_daily) (51,964), [`ohlcv_daily`](#ohlcv_daily) (645,937), [`ohlcv_adjusted`](#ohlcv_adjusted) (645,937), [`adjustment_factors`](#adjustment_factors) (1,948), [`ohlcv_floorsheet`](#ohlcv_floorsheet) (583,900), [`ohlcv_adjusted_ref`](#ohlcv_adjusted_ref) (590,847), [`ohlcv_disagreements`](#ohlcv_disagreements) (132,111)
 - **Companies & fundamentals:** [`companies`](#companies) (905), [`fundamentals_quarterly`](#fundamentals_quarterly) (4,281), [`dividends`](#dividends) (2,492), [`corporate_actions`](#corporate_actions) (1,940), [`symbol_history`](#symbol_history) (1)
 - **Calendar & pipeline:** [`nepse_holidays`](#nepse_holidays) (1,886), [`ingest_log`](#ingest_log) (3,895)
 
@@ -276,6 +276,42 @@ Example rows:
 | NABIL | 2026-07-17 | volume | {"sharehub": 20.0, "floorsheet": 66735… | *null* |
 | NICA | 2026-07-17 | volume | {"sharehub": 30.0, "floorsheet": 43198… | *null* |
 | NABIL | 2026-07-14 | volume | {"sharehub": 10.0, "floorsheet": 76835… | *null* |
+
+<a id="indices_daily"></a>
+### indices_daily
+
+The market itself: daily OHLC, turnover, volume and transactions for NEPSE, the Sensitive / Float / Sensitive Float indices and the 13 sector sub-indices. NEPSE goes back to 1997-07-20, the sub-indices to 2011 (later for the newer ones); turnover exists from 2016-10-06.
+
+- **One row per:** index×day
+- **Rows:** 51,964
+- **Stored in:** Local · B2 · MotherDuck
+
+| Column | Type | Meaning |
+|---|---|---|
+| `index_name` | VARCHAR | PK part: NEPSE, SENSITIVE, FLOAT, SENFLOAT + BANKING, DEVBANK, FINANCE, HOTELS, HYDROPOWER, INVESTMENT, LIFEINSU, MANUFACTURE, MICROFINANCE, MUTUAL, NONLIFEINSU, OTHERS, TRADING |
+| `trade_date` | DATE | PK part |
+| `open` | DOUBLE | index points |
+| `high` | DOUBLE | index points |
+| `low` | DOUBLE | index points |
+| `close` | DOUBLE | index points |
+| `prev_close` | DOUBLE | previous session's close (null before 2011 / unknown) |
+| `turnover` | DOUBLE | NPR (null before 2016-10-06) |
+| `volume` | BIGINT | shares (null before 2016-10-06) |
+| `transactions` | INTEGER | trade count (null before 2016-10-06) |
+| `index_id` | INTEGER | nepalstock index id; joins `sectors.nepse_index_id` |
+| `is_sub_index` | BOOLEAN | false for the 4 main indices |
+| `source` | VARCHAR | per field, e.g. `ohlc=nepsetrading,turnover=sharehub,prev_close=nepsetrading` |
+| `ingested_at` | TIMESTAMP WITH TIME ZONE | UTC |
+
+Example rows:
+
+| index_name | trade_date | open | high | low | close | prev_close | turnover | volume | transactions | index_id | is_sub_index | source | ingested_at |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| NEPSE | 2026-10-05 | 2586.23 | 2586.23 | 2558.35 | 2566.76 | 2587.25 | 3279509836.32 | 9003388 | 44777 | 58 | false | ohlc=nepsetrading,turnover=sharehub,prev_close=nepsetrading | 2026-10-05 23:41:09.429598+05:45 |
+| NEPSE | 2026-10-02 | 2592.26 | 2600.47 | 2582.36 | 2587.25 | 2599.15 | 3893060556.49 | 9635994 | 42697 | 58 | false | ohlc=nepsetrading,turnover=sharehub,prev_close=nepsetrading | 2026-10-05 23:41:09.429598+05:45 |
+| NEPSE | 2026-10-01 | 2597.55 | 2605.72 | 2589.12 | 2599.15 | 2598.89 | 4711793004.1 | 11510653 | 50512 | 58 | false | ohlc=nepsetrading,turnover=sharehub,prev_close=nepsetrading | 2026-10-05 23:41:09.429598+05:45 |
+
+Caveat: sharehub's index series disagrees with its own floorsheet totals on some days (2025+: 115 days for volume/transactions, 55 for turnover, always lower), so cross-check an index turnover against `floorsheet_daily_totals`.
 
 ## Companies & fundamentals
 

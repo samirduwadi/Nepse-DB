@@ -79,19 +79,24 @@ Raw stays source-shaped at `data/raw/<source>/<table>/<key>.parquet`; clean is o
 ## 5. indices_daily — grain: index×day; partition `year(trade_date)`
 | name | type | null | description | example |
 |---|---|---|---|---|
-| index_name | VARCHAR | no | PK part: NEPSE/Sensitive/Float/sector sub-index | `NEPSE` |
+| index_name | VARCHAR | no | PK part: NEPSE/Sensitive/Float/Sensitive Float + 13 sub-indices | `NEPSE` |
 | trade_date | DATE | no | PK part | `2026-08-26` |
 | open | DOUBLE | yes | | `2558.0` |
 | high | DOUBLE | yes | | `2570.0` |
 | low | DOUBLE | yes | | `2550.0` |
 | close | DOUBLE | yes | | `2558.35` |
+| prev_close | DOUBLE | yes | previous session's close (nepsetrading only) | `2566.77` |
 | turnover | DOUBLE | yes | NPR | `4773900000.0` |
-| volume | BIGINT | yes | | `9000000` |
+| volume | BIGINT | yes | shares | `9000000` |
 | transactions | INTEGER | yes | | `85000` |
-| source | VARCHAR | no | | `hf_urekmazino69` |
-| ingested_at | TIMESTAMP | no | UTC | `2026-09-23T06:00:00Z` |
-- PK `(index_name,trade_date)`. Validation: index_name from fixed list; close>0; monotony not required (corrections allowed, newest wins).
-- Map: HF indices (back to 1997)→rows; NEPSE `nots/market/graphdata`→rows.
+| index_id | INTEGER | no | nepalstock index id (58 NEPSE, 51 BANKING, …) | `58` |
+| is_sub_index | BOOLEAN | no | false for NEPSE/Sensitive/Float/Sensitive Float | `false` |
+| source | VARCHAR | no | per-field provenance, `field=source` joined by commas | `ohlc=nepsetrading,turnover=sharehub,prev_close=nepsetrading` |
+| ingested_at | TIMESTAMP | no | UTC | `2026-10-05T17:50:00Z` |
+- PK `(index_name,trade_date)`, file `data/clean/indices_daily/year=YYYY/data.parquet`. `index_name` is the fixed 17-value list in `nepse.sources.indices.INDICES` (sharehub symbols = nepsetrading codes = `sectors.sub_index_name`). Validation: index_name from that list; close>0; high≥max(open,close); low≤min(open,close); bad rows go to `data/rejects/indices_daily/<year>.parquet` with a `reason` (76 rows: 68 TRADING + 8 MANUFACTURE sessions with 0 OHLC at the source). Monotony is not required (corrections allowed, newest wins).
+- `source` is per field, not one enum value (STEP7C): OHLC + `prev_close` from nepsetrading, turnover/volume/transactions from sharehub. Before 2016-10-06 (sharehub's first day) only OHLC exists, so `turnover/volume/transactions` are null and the source is `ohlc=nepsetrading,prev_close=nepsetrading`.
+- Map: nepsetrading `/api/chart-data?path=/historical-chart/daily/unadjusted?code=<CODE>` (`t/o/h/l/c/pc`→trade_date/OHLC/prev_close; its `v` is **not** the official turnover — for NEPSE it is the float index turnover — so it stays in raw only) + sharehub `/data/api/v1/index/date-wise-data?indexId=&page=&size=` (`date/open/high/low/close/volume/transactions/turnover`) →row. Daily top-up: sharehub `/data/api/v1/index/date-wise-analysis?date=` (all 17 indices in one call, OHLC+turnover for the day just closed), nepsetrading as the fallback (`nepse.sources.indices.topup`, called by `nepse daily`).
+- Data quality (2026-10-05): sharehub's index series disagrees with its own floorsheet totals on 115 of the 403 days in 2025+ for volume/transactions and on 55 days for turnover (always lower, up to −17%); nepalstock's official `market-summary-history` sides with the floorsheet totals, so sharehub's index row is the wrong one on those days. Cross-check any index turnover with `floorsheet_daily_totals`. NEPSE closes match nepalstock's live `nots/nepse-index` exactly (its `close` field is the previous session's close; `currentValue` is the session's own).
 ## 6. fundamentals_quarterly — grain: symbol×fiscal_year×quarter; partition `year(fy_start_date)`
 | name | type | null | description | example |
 |---|---|---|---|---|
