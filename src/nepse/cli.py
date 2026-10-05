@@ -127,6 +127,15 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     cc = sub.add_parser("calendar-check", help="Compare expected trading days with floorsheet data")
     cc.add_argument("--from", dest="from_date", default="2025-01-01", help="YYYY-MM-DD")
     cc.add_argument("--to", dest="to_date", default=None, help="YYYY-MM-DD (default today)")
+    su = sub.add_parser("sync-up", help="Upload the state bundles to B2 (version-checked)")
+    su.add_argument("--init", action="store_true", help="First upload (no remote VERSION yet)")
+    su.add_argument("--force", action="store_true", help="Ignore the version check")
+    sd = sub.add_parser("sync-down", help="Restore the state bundles (or a floorsheet month) from B2")
+    sd.add_argument("--dest", default=None, help="Extract under this root instead of data/")
+    sd.add_argument("--force", action="store_true",
+                    help="Overwrite local changes / existing day files")
+    sd.add_argument("--floorsheet-month", default=None, metavar="YYYY-MM",
+                    help="Split that B2 month file into per-day clean files")
     sub.add_parser("status", help="Show ingest log + clean row counts")
     return p.parse_args(argv)
 
@@ -923,6 +932,10 @@ def main(argv: list[str] | None = None) -> None:
         cmd_holidays(args)
     elif args.cmd == "calendar-check":
         cmd_calendar_check(args)
+    elif args.cmd in ("sync-up", "sync-down"):
+        from nepse import sync
+
+        sync.run(args.cmd, args)
     elif args.cmd == "status":
         cmd_status()
 

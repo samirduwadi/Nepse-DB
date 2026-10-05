@@ -60,6 +60,13 @@ logs/                  job logs
 ```
 Clean tables so far: floorsheet (one file per day), ingest_log (part files; `nepse compact-log` merges them), brokers, symbol_history, floorsheet_daily_totals, companies, dividends, corporate_actions, fundamentals_quarterly, ohlcv_floorsheet (derived). Being built: ohlcv_daily, ohlcv_adjusted_ref, adjustment_factors, ohlcv_adjusted.
 
+## State on B2
+B2 is the store of record (step 6.1). Bundles `state/clean.tar.gz` (all of `data/clean/` except `floorsheet/`, ~60 MB) and `state/raw.tar.gz` (raw price dirs, manifests, `css.wasm`, ~42 MB) plus `state/VERSION.json`; the floorsheet stays monthly (`floorsheet/year=Y/Y-MM.parquet`).
+- `uv run nepse sync-down [--dest DIR] [--force]` restores the bundles; it refuses if local covered files changed since the last sync (`data/.state_version` holds the version and MD5s). **Run it before working locally.**
+- `uv run nepse sync-down --floorsheet-month YYYY-MM` splits a B2 month file into per-day clean files (existing days skipped unless `--force`).
+- `uv run nepse sync-up [--init] [--force]` uploads changed bundles (ETag-verified) and bumps the version; refused unless the remote version equals the local base.
+- Rule: **GitHub Actions is the only writer.** The PC syncs down before working and syncs up only when it has really changed state (the version check protects the runner's writes). Each sync uses about 3-6 B2 requests.
+
 ## Calendar
 - `uv run nepse holidays [--years 2010-2027] [--source nepalstock|sharehub|all]` fills `nepse_holidays` (default: this and next year). Re-fetch the current year on each daily run, since emergency closures only appear once announced. nepalstock needs the wasm token cleaner (`wasmtime`; `css.wasm` is cached in `data/raw/nepalstock/`).
 - `uv run nepse calendar-check [--from 2025-01-01] [--to today]` lists expected, missing and unexpected (data on a listed holiday) days.
