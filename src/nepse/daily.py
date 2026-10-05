@@ -47,7 +47,7 @@ NT_RATE = 8.0
 EXIT_OK, EXIT_VERIFY, EXIT_ERROR = 0, 1, 2
 PUBLISH_TABLES = ("floorsheet_daily_totals", "nepse_holidays", "ohlcv_daily",
                   "ohlcv_adjusted", "adjustment_factors", "ohlcv_floorsheet",
-                  "ohlcv_disagreements", "ohlcv_adjusted_ref")
+                  "ohlcv_disagreements", "ohlcv_adjusted_ref", "indices_daily")
 NTFY_URL = "https://ntfy.sh"
 
 
@@ -335,6 +335,27 @@ def process_day(day: dt.date, rep: Report) -> bool:
     return False
 
 
+def update_indices(days: list[dt.date], rep: Report) -> None:
+    """Top up ``indices_daily`` for the accepted days (one sharehub call per day).
+
+    Never fatal: the indices are a summary of the day we already accepted, so a
+    failure here is a warning only (STEP7C).
+    """
+    from nepse.sources import indices as ix
+
+    try:
+        out = ix.topup([d.isoformat() for d in days])
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 - a warning, not a failure
+        rep.warn(f"indices: {type(exc).__name__}: {exc}")
+        return
+    log(f"indices: {out['days']}/{len(days)} day(s), {out['rows']} row(s), "
+        f"fallback={out['fallback']} failed={out['failed']}")
+    for msg in out["errors"]:
+        rep.warn(f"indices: {msg}")
+    if out["failed"]:
+        rep.warn(f"indices: {out['failed']} day(s) not stored")
+
+
 def add_new_brokers(days: list[dt.date]) -> list[str]:
     """Add broker ids seen in the ShareHub raw days but absent from ``brokers``."""
     from nepse import cli
@@ -479,6 +500,7 @@ def _run(args: argparse.Namespace, rep: Report) -> None:
     accepted = [d for d in days if process_day(d, rep)]
     if not accepted:
         return
+    update_indices(accepted, rep)
     added = add_new_brokers(accepted)
     if added:
         log(f"brokers: added {added}")
@@ -504,7 +526,7 @@ def _run(args: argparse.Namespace, rep: Report) -> None:
 
 def write_summary(rep: Report) -> None:
     """One line per day plus the totals, to stdout and ``$GITHUB_STEP_SUMMARY``."""
-    body = rep.lines + [
+    body = rep.lines + [f"WARNING: {w}" for w in rep.warnings] + [
         f"total: {len(rep.accepted)} accepted, {len(rep.failed)} failed"
         + (f", error: {rep.error}" if rep.error else "")]
     log("\n".join(body))
