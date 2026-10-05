@@ -1,14 +1,12 @@
 """Migrate clean Parquet tables to MotherDuck (roadmap step 5).
 
-    python -m nepse.cloud [--tables a,b] [--years 2014,2015] [--db nepse]
+    python -m nepse.cloud [--tables a,b] [--db nepse]
 
 Local DuckDB (1 GB, 2 threads) reads the Parquet files and inserts them into
-the MotherDuck database. Small tables are replaced whole. The floorsheet goes
-up one year at a time: delete that year remotely, insert, then compare
-count / sum(quantity) / sum(amount) against the local files; only a matching
-year is written to ``_migrate_log``. A rerun skips years whose logged
-fingerprint still equals the local one, so the job resumes after a crash and
-re-uploads a year whose local files changed.
+the MotherDuck database. Tables are replaced whole and the row count is
+compared against the local files. MotherDuck holds only small tables: the full
+floorsheet lives on Backblaze B2 as monthly Parquet (see ``nepse.b2``) and is
+never uploaded here.
 
 The token comes from ``MOTHERDUCK_TOKEN`` (env or the project ``.env``) and is
 never printed.
@@ -46,7 +44,7 @@ OHLCV = {
     "adjustment_factors": "adjustment_factors/*.parquet",
     "ohlcv_adjusted": "ohlcv_adjusted/year=*/*.parquet",
 }
-DEFAULT = [*SMALL, "floorsheet_rejects", "floorsheet"]
+DEFAULT = [*SMALL, "floorsheet_rejects"]
 
 
 def _glob(name: str) -> str:
@@ -102,42 +100,17 @@ def upload_small(con, db: str, name: str) -> None:
     print(f"  {name}: {remote} rows ({time.time() - t0:.0f}s)", flush=True)
 
 
-FP = "count(*), sum(quantity)::HUGEINT, sum(amount)::DECIMAL(38,2)"
-
-
-def upload_floorsheet(con, db: str, years: list[int] | None) -> None:
-    fdir = config.CLEAN_DIR / "floorsheet"
-    all_years = sorted(int(p.name.split("=")[1]) for p in fdir.glob("year=*"))
-    first = _scan(str(fdir / f"year={all_years[0]}" / "*.parquet"))
-    con.execute(f"CREATE TABLE IF NOT EXISTS {db}.floorsheet AS SELECT * FROM {first} LIMIT 0")
-    for y in years or all_years:
-        src = _scan(str(fdir / f"year={y}" / "*.parquet"))
-        local = con.execute(f"SELECT {FP} FROM {src}").fetchone()
-        logged = con.execute(f"SELECT rows, qty, amount FROM {db}._migrate_log "
-                             "WHERE tbl='floorsheet' AND part=?", [str(y)]).fetchone()
-        if logged == local:
-            print(f"  floorsheet {y}: already done ({local[0]} rows)", flush=True)
-            continue
-        t0 = time.time()
-        where = f"trade_date >= DATE '{y}-01-01' AND trade_date < DATE '{y + 1}-01-01'"
-        con.execute(f"DELETE FROM {db}.floorsheet WHERE {where}")
-        con.execute(f"INSERT INTO {db}.floorsheet SELECT * FROM {src}")
-        remote = con.execute(f"SELECT {FP} FROM {db}.floorsheet WHERE {where}").fetchone()
-        if remote != local:
-            raise RuntimeError(f"floorsheet {y}: local {local} != remote {remote}")
-        _log(con, db, "floorsheet", str(y), local)
-        print(f"  floorsheet {y}: {local[0]} rows, amount {local[2]} ({time.time() - t0:.0f}s)",
-              flush=True)
-
-
 def create_views(con, db: str) -> None:
-    """docs/symbol_views.sql with read_parquet('data/clean/<t>/...') -> <db>.<t>."""
+    """The rename_map statement of docs/symbol_views.sql, repointed to <db>.symbol_history.
+
+    The floorsheet_current_symbols view is skipped: the floorsheet is not in MotherDuck.
+    """
     sql = (config.PROJECT_ROOT / "docs" / "symbol_views.sql").read_text()
+    sql = re.search(r"CREATE OR REPLACE VIEW rename_map AS.*?;", sql, re.S).group(0)
     sql = re.sub(r"read_parquet\('data/clean/(\w+)/[^']*'\)", rf"{db}.\1", sql)
-    for view in re.findall(r"CREATE OR REPLACE VIEW (\w+)", sql):
-        sql = re.sub(rf"(?<![.\w]){view}\b", f"{db}.{view}", sql)
+    sql = sql.replace("VIEW rename_map", f"VIEW {db}.rename_map")
     con.execute(sql)
-    print("  views: rename_map, floorsheet_current_symbols", flush=True)
+    print("  views: rename_map", flush=True)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -145,19 +118,14 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--db", default="nepse")
     p.add_argument("--tables", help=f"comma list (default: {','.join(DEFAULT)}); "
                                     f"also {','.join(OHLCV)}")
-    p.add_argument("--years", help="floorsheet years, e.g. 2014,2015 (default: all)")
     args = p.parse_args(argv)
     tables = [t.strip() for t in args.tables.split(",")] if args.tables else DEFAULT
-    years = [int(y) for y in args.years.split(",")] if args.years else None
 
     con = connect(args.db)
     print(f"migrate -> md:{args.db}: {', '.join(tables)}", flush=True)
     for name in tables:
-        if name == "floorsheet":
-            upload_floorsheet(con, args.db, years)
-        else:
-            upload_small(con, args.db, name)
-    if "floorsheet" in tables:
+        upload_small(con, args.db, name)
+    if "symbol_history" in tables:
         create_views(con, args.db)
     print("migrate: done", flush=True)
 
