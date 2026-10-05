@@ -34,6 +34,7 @@ SMALL = {
     "brokers": "brokers/data.parquet",
     "symbol_history": "symbol_history/data.parquet",
     "floorsheet_daily_totals": "floorsheet_daily_totals/*.parquet",
+    "nepse_holidays": "nepse_holidays/data.parquet",
 }
 # Uploaded only when named in --tables (after steps 5C/6C are verified).
 OHLCV = {

@@ -60,6 +60,12 @@ logs/                  job logs
 ```
 Clean tables so far: floorsheet (one file per day), ingest_log (part files; `nepse compact-log` merges them), brokers, symbol_history, floorsheet_daily_totals, companies, dividends, corporate_actions, fundamentals_quarterly, ohlcv_floorsheet (derived). Being built: ohlcv_daily, ohlcv_adjusted_ref, adjustment_factors, ohlcv_adjusted.
 
+## Calendar
+- `uv run nepse holidays [--years 2010-2027] [--source nepalstock|sharehub|all]` fills `nepse_holidays` (default: this and next year). Re-fetch the current year on each daily run, since emergency closures only appear once announced. nepalstock needs the wasm token cleaner (`wasmtime`; `css.wasm` is cached in `data/raw/nepalstock/`).
+- `uv run nepse calendar-check [--from 2025-01-01] [--to today]` lists expected, missing and unexpected (data on a listed holiday) days.
+- Expected days = workdays (Sun-Thu to 2026-04-09, Mon-Fri from 2026-04-10) minus holidays. **Valid from 2025-01-01 only**; earlier ranges raise `ValueError`. 2025-09-18 (reopening) is correctly not a holiday in nepalstock; sharehub wrongly lists it.
+- `calendar.session_final(day)` is true only if the market-open status is `CLOSE`, `asOf` is that day and at/after 15:00.
+
 ## Source rules of thumb
 - **Rate limits:** Chukul about 1 req/s per IP (429 above that). ShareHub is clean up to 20 req/s (we use 10–14). nepsetrading is clean to 12 (we use 8). Merolagani is server-bound at about 40 req/min regardless of workers; use ≤12 workers, since 16 heavy workers once coincided with an outage. NepseAlpha 1 req/s, and it's **blocked from GitHub Actions** (403).
 - **Merolagani:** use `aichart.merolagani.com` (a mirror; override with `NEPSE_ML_URL`). It drops "ghost rows" server-side, so its data is slightly incomplete.

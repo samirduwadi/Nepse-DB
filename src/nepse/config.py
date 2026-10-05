@@ -5,6 +5,7 @@ Nothing outside ``src/nepse`` hardcodes a machine-specific path.
 """
 from __future__ import annotations
 
+import datetime as dt
 import os
 from pathlib import Path
 
@@ -61,3 +62,11 @@ DEFAULT_WORKERS = 2
 MAX_WORKERS = 4
 
 USER_AGENT = "nepse-pipeline/0.1 (personal research project)"
+
+# NEPSE moved its trading week from Sun-Thu to Mon-Fri; the first Mon-Fri
+# session week starts on this date (Fri 2026-04-10 was the first Friday session).
+WEEK_SWITCH_DATE = dt.date(2026, 4, 10)
+# The calendar (workdays minus holidays) is only verified from this date.
+CALENDAR_VALID_FROM = dt.date(2025, 1, 1)
+# NEPSE market-status endpoint reports the session as final at/after 15:00 NPT.
+SESSION_FINAL_TIME = dt.time(15, 0)

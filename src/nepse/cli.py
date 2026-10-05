@@ -120,6 +120,13 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=config.DEFAULT_WORKERS,
         help=f"Process-pool workers, 1-{config.MAX_WORKERS} (default {config.DEFAULT_WORKERS})",
     )
+    ho = sub.add_parser("holidays", help="Fetch NEPSE holidays into nepse_holidays")
+    ho.add_argument("--years", default=None,
+                    help="YYYY or YYYY-YYYY (default: current and next year)")
+    ho.add_argument("--source", choices=["nepalstock", "sharehub", "all"], default="all")
+    cc = sub.add_parser("calendar-check", help="Compare expected trading days with floorsheet data")
+    cc.add_argument("--from", dest="from_date", default="2025-01-01", help="YYYY-MM-DD")
+    cc.add_argument("--to", dest="to_date", default=None, help="YYYY-MM-DD (default today)")
     sub.add_parser("status", help="Show ingest log + clean row counts")
     return p.parse_args(argv)
 
@@ -848,6 +855,45 @@ def cmd_compact_log() -> None:
         print(f"  {year}: {n} rows")
 
 
+def _parse_years(spec: str | None) -> list[int]:
+    if not spec:
+        y = dt.date.today().year
+        return [y, y + 1]
+    a, _, b = spec.partition("-")
+    return list(range(int(a), int(b or a) + 1))
+
+
+def cmd_holidays(args: argparse.Namespace) -> None:
+    from nepse.sources import holidays as h
+
+    sources = list(h.SOURCES) if args.source == "all" else [args.source]
+    stats = h.run(_parse_years(args.years), sources)
+    for source, st in stats.items():
+        print(f"holidays {source}: ok={st['ok']} failed={st['failed']} "
+              f"inactive_skipped={st['inactive']}")
+        for year, n in sorted(st["rows"].items()):
+            print(f"  {year}: {n} rows")
+        for err in st["errors"]:
+            print(f"  FAILED {err}")
+    if all(st["ok"] == 0 and st["failed"] > 0 for st in stats.values()):
+        raise SystemExit(1)
+
+
+def cmd_calendar_check(args: argparse.Namespace) -> None:
+    from nepse import calendar
+
+    start = dt.date.fromisoformat(args.from_date)
+    end = dt.date.fromisoformat(args.to_date) if args.to_date else dt.date.today()
+    expected = calendar.expected_trading_days(start, end)
+    missing, unexpected = calendar.missing_days(start, end)
+    print(f"calendar-check {start} .. {end}")
+    print(f"  expected={len(expected)} missing={len(missing)} unexpected={len(unexpected)}")
+    for d in missing:
+        print(f"  missing    {d}")
+    for d in unexpected:
+        print(f"  unexpected {d}")
+
+
 def main(argv: list[str] | None = None) -> None:
     args = _parse_args(argv)
     if args.cmd == "load-archives":
@@ -873,6 +919,10 @@ def main(argv: list[str] | None = None) -> None:
         cmd_build_ohlcv(args)
     elif args.cmd == "fix-open":
         cmd_fix_open(args)
+    elif args.cmd == "holidays":
+        cmd_holidays(args)
+    elif args.cmd == "calendar-check":
+        cmd_calendar_check(args)
     elif args.cmd == "status":
         cmd_status()
 

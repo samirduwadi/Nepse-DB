@@ -196,5 +196,15 @@ Raw stays source-shaped at `data/raw/<source>/<table>/<key>.parquet`; clean is o
 | fetched_at | TIMESTAMP | no | UTC | `2026-09-24T06:00:00Z` |
 - PK `(source,trade_date)`. Stored at `data/clean/floorsheet_daily_totals/<source>.parquet` (one file per source, rewritten atomically after each batch).
 - Map: merolagani `Total Quantity/Total Amount/of N records`→row; sharehub page 1 `totalTrades/totalQty/totalAmount`→row; nepsetrading page 0 `total/totalQty/totalAmount`→row.
+## 12. nepse_holidays — official market holidays; grain: one row per (source, holiday date)
+| name | type | null | description | example |
+|---|---|---|---|---|
+| holiday_date | DATE | no | PK part | `2026-09-21` |
+| description | VARCHAR | no | source's text | `Emergency Market Close` |
+| source | VARCHAR | no | PK part: `nepalstock` or `sharehub` | `nepalstock` |
+| year | INTEGER | no | year of the fetch (= year of holiday_date) | `2026` |
+| fetched_at | TIMESTAMP | no | UTC | `2026-10-05T12:00:00Z` |
+- PK `(source,holiday_date)`. Stored at `data/clean/nepse_holidays/data.parquet`; both sources' rows are kept (no merging); each fetch atomically replaces that source+year. Weekends are not listed.
+- Map: nepalstock `holiday/list?year=` `holidayDate/holidayDescription`→row (2010+); sharehub `holiday?year=&page=` `date/description`→row (2025+, `isActive=false` skipped). sharehub lists 2025-09-18 "Emergency Holiday" although NEPSE traded that day; `calendar.holidays()` therefore prefers nepalstock per year.
 ## Open decisions (deferred)
 - Corporate-action dedup across yonepse/merolagani/sharesansar needs an ID scheme; proposed PK may collide on re-opened issues. Low priority, deferred.
