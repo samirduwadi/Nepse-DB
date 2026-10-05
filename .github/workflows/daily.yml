@@ -2,8 +2,8 @@ name: daily
 
 # Step 6.3: daily update (plan .tasks/STEP6_GHA_PROPOSAL.md). Restores state
 # from B2, adds every pending trading day, verifies it against >=2 reported
-# totals and publishes to B2 + MotherDuck. Manual start only until the first
-# runs are verified; then the schedule below is switched on.
+# totals and publishes to B2 + MotherDuck. Scheduled since 2026-10-05
+# (owner's choice); can also be started by hand.
 on:
   workflow_dispatch:
     inputs:
@@ -14,9 +14,9 @@ on:
         description: "Publish to B2 + MotherDuck"
         type: boolean
         default: true
-  # schedule:
-  #   - cron: "0 10 * * 0-5"   # 15:45 NPT, Sun-Fri
-  #   - cron: "0 13 * * 0-5"   # 18:45 NPT retry
+  schedule:
+    - cron: "0 10 * * 0-5"   # 15:45 NPT, Sun-Fri
+    - cron: "0 13 * * 0-5"   # 18:45 NPT retry
 
 concurrency:
   group: nepse-writer      # GitHub Actions is the only writer; never two at once
