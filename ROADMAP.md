@@ -25,7 +25,7 @@ Status (2026-09-24 23:00): **Data caught up to 2026-10-05 (5F). Floorsheet, fund
 3. ✅ Company list and fundamentals: companies 905, dividends 2,488, corporate_actions 1,937, fundamentals_quarterly 4,281 (504 symbols)
 4. ✅ Floorsheet: 2014-05-05 → 2026-09-22, 2,773 days, 101,930,404 trades (report: .tasks/STEP4_FINAL_REPORT.md)
 5. Migrate the data to the cloud: ⏳ MotherDuck `nepse` has the small tables, the 6 OHLCV tables and the `rename_map` view (5E, 2026-10-05: partial floorsheet dropped, counts verified); floorsheet → B2 monthly Parquet (`python -m nepse.b2`, `scripts/run_b2.sh`); floorsheet summaries in MotherDuck (tables to be approved)
-6. Daily updates on GitHub Actions
+6. Daily updates on GitHub Actions (plan `.tasks/STEP6_GHA_PROPOSAL.md`, approved 2026-10-05: B2 = store of record, GitHub Actions the only writer; daily 15:45 NPT + retry 18:45, Sun–Fri): ✅ 6.0 nepalstock token/holidays/market-open/market-summary work from Actions (run 37309672096); ✅ 6.1 `nepse sync-up/sync-down` (state v1 on B2: clean 60 MB, raw 42 MB); next 6.2 `nepse daily`, 6.3 daily.yml + secrets, 6.4 weekly.yml. Alerts: GitHub failure email; ntfy.sh phone push pending the owner's answer.
 7. Technical dashboard
 8. Fundamental dashboard
 
@@ -82,6 +82,7 @@ Status (2026-09-24 23:00): **Data caught up to 2026-10-05 (5F). Floorsheet, fund
 4. Small open items: `nepse compact-log`; 2024-09-01 has no second source; rights book-close dates are missing; 123 equities lack listed_shares.
 
 ## Decisions log
+- 2026-10-05: B2 is the store of record (state bundles + floorsheet months); GitHub Actions is the only writer, the PC runs `nepse sync-down` before working.
 - 2026-09-24: Cloud split (Option A): MotherDuck Lite hit its 30 min/day compute limit after uploading ~40M floorsheet rows, so the full floorsheet lives on **Backblaze B2** (monthly Parquet, ETag = MD5 verified) and MotherDuck keeps only small tables and summaries. Azure rejected (blob storage free for 12 months only). R2 skipped (card).
 - 2026-09-24: Adjusted prices (Option A): adjustment factors = nepsetrading adjusted ÷ our unadjusted close (2012+; covers bonus **and** rights), checked against our bonus-only factors from corporate_actions (98.8% of bonus steps match within 2%). Before 2012: bonus-only factors.
 - 2026-09-24: Disputed 2024 days (2024-03-10, 2024-09-15): HF has value-duplicate rows (an HF data issue). Use ShareHub/nepsetrading.
