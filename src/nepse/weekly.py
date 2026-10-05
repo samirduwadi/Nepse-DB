@@ -33,8 +33,8 @@ from nepse import cloud, daily
 REFRESH_DAYS = 6
 ML_WORKERS = 4
 ML_RATE = 4.0
-PUBLISH_TABLES = ("companies", "dividends", "corporate_actions", "fundamentals_quarterly",
-                  "adjustment_factors", "ohlcv_adjusted")
+PUBLISH_TABLES = ("companies", "sectors", "dividends", "corporate_actions",
+                  "fundamentals_quarterly", "adjustment_factors", "ohlcv_adjusted")
 log = daily.log
 
 
@@ -109,6 +109,18 @@ def refresh_raw(today: dt.date, ml_symbols: list[str] | None, rep: Report) -> No
         rep.error = f"merolagani_company: {bad} symbol(s) failed or partial"
 
 
+def refresh_sectors(rep: Report) -> None:
+    """Refresh the sectors table first; keep the old table on any failure."""
+    from nepse.sources import sectors as secs
+
+    try:
+        secs.run()
+        rep.lines.append("sectors: refreshed")
+    except Exception as exc:  # noqa: BLE001 - non-fatal
+        log(f"sectors refresh failed, keeping old table: {exc}")
+        rep.lines.append(f"sectors: refresh FAILED (kept old table): {exc}")
+
+
 def build_clean() -> None:
     from nepse.sources import fundamentals_clean
 
@@ -132,6 +144,7 @@ def _run(args: argparse.Namespace, rep: Report) -> None:
     refresh_raw(daily.today_npt(), args.ml_symbols, rep)
     if rep.error:
         return
+    refresh_sectors(rep)
     build_clean()
     if not daily.run_adjust(rep, []):
         rep.verify_failed = True

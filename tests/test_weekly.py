@@ -44,6 +44,7 @@ def _stub(monkeypatch, *, fail_at: str | None = None, jumps: bool = False,
     monkeypatch.setattr(weekly, "restore", step("restore"))
     monkeypatch.setattr(weekly, "table_counts", lambda: {t: 1 for t in weekly.PUBLISH_TABLES})
     monkeypatch.setattr(weekly, "build_clean", step("clean"))
+    monkeypatch.setattr(weekly, "refresh_sectors", step("sectors"))
     monkeypatch.setattr(weekly, "publish", lambda tables: calls.append("publish:" + ",".join(tables)))
 
     def raw(today, ml_symbols, rep):  # noqa: ANN001, ANN202
@@ -66,8 +67,8 @@ def test_weekly_order_and_publish(monkeypatch, tmp_path) -> None:
     sent: list[tuple] = []
     monkeypatch.setattr(daily, "notify", lambda *a: sent.append(a))
     assert weekly.run(_args()) == 0
-    assert calls == ["restore", "raw", "clean", "adjust",
-                     "publish:companies,dividends,corporate_actions,fundamentals_quarterly,"
+    assert calls == ["restore", "raw", "sectors", "clean", "adjust",
+                     "publish:companies,sectors,dividends,corporate_actions,fundamentals_quarterly,"
                      "adjustment_factors,ohlcv_adjusted"]
     assert "companies: 1 -> 1" in out.read_text()
     assert sent[0][0] == "NEPSE weekly OK" and sent[0][2] is False
@@ -76,7 +77,7 @@ def test_weekly_order_and_publish(monkeypatch, tmp_path) -> None:
 def test_weekly_no_publish_and_no_restore(monkeypatch) -> None:
     calls = _stub(monkeypatch)
     assert weekly.run(_args(no_publish=True, no_restore=True)) == 0
-    assert calls == ["raw", "clean", "adjust"]
+    assert calls == ["raw", "sectors", "clean", "adjust"]
 
 
 def test_ml_symbols_never_publish(monkeypatch) -> None:
@@ -209,3 +210,25 @@ def test_trading_dates_without_a_floorsheet_dir() -> None:
     pl.DataFrame({"trade_date": [dt.date(2026, 1, 5), dt.date(2026, 1, 6)]}).write_parquet(p / "data.parquet")
     assert not (config.CLEAN_DIR / "floorsheet").exists()
     assert adjust.trading_dates() == [dt.date(2026, 1, 5), dt.date(2026, 1, 6)]
+
+
+def test_refresh_sectors_success_appends_line(monkeypatch) -> None:
+    from nepse.sources import sectors as secs
+
+    monkeypatch.setattr(secs, "run", lambda: {"rows": 16})
+    rep = weekly.Report()
+    weekly.refresh_sectors(rep)
+    assert rep.error is None and rep.lines == ["sectors: refreshed"]
+
+
+def test_refresh_sectors_failure_nonfatal(monkeypatch) -> None:
+    from nepse.sources import sectors as secs
+
+    def boom():  # noqa: ANN202
+        raise RuntimeError("net down")
+
+    monkeypatch.setattr(secs, "run", boom)
+    rep = weekly.Report()
+    weekly.refresh_sectors(rep)
+    assert rep.error is None
+    assert any("kept old" in line for line in rep.lines)

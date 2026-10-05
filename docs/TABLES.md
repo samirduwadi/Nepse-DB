@@ -342,11 +342,39 @@ Every symbol ever listed, including delisted ones: name, sector, type, shares, c
 
 Example rows:
 
-| symbol | name | sector | instrument_type | listed_shares | paid_up_capital | face_value | listing_date | status | nepse_security_id | updated_at | source | ingested_at |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| EBL | Everest Bank Limited | Commercial Banks | equity | 144074444 | 14407444800.00 | 100.0 | *null* | active | 137 | 2026-10-05 17:36:37.561568+05:45 | merolagani | 2026-10-05 17:36:37.561568+05:45 |
-| NABIL | Nabil Bank Limited | Commercial Banks | equity | 284098468 | 28409846850.00 | 100.0 | *null* | active | 131 | 2026-10-05 17:36:37.561568+05:45 | merolagani | 2026-10-05 17:36:37.561568+05:45 |
-| NICA | NIC Asia Bank Ltd. | Commercial Banks | equity | 149175669 | 14917566922.00 | 100.0 | *null* | active | 139 | 2026-10-05 17:36:37.561568+05:45 | merolagani | 2026-10-05 17:36:37.561568+05:45 |
+| symbol | name | sector | instrument_type | sector_id | security_class | listed_shares | paid_up_capital | face_value | listing_date | status | nepse_security_id | updated_at | source | ingested_at |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| EBL | Everest Bank Limited | Commercial Banks | equity | 37 | equity | 144074444 | 14407444800.00 | 100.0 | *null* | active | 137 | 2026-10-05 17:45:39.916042+05:45 | merolagani | 2026-10-05 17:45:39.916042+05:45 |
+| NABIL | Nabil Bank Limited | Commercial Banks | equity | 37 | equity | 284098468 | 28409846850.00 | 100.0 | *null* | active | 131 | 2026-10-05 17:45:39.916042+05:45 | merolagani | 2026-10-05 17:45:39.916042+05:45 |
+| NICA | NIC Asia Bank Ltd. | Commercial Banks | equity | 37 | equity | 149175669 | 14917566922.00 | 100.0 | *null* | active | 139 | 2026-10-05 17:45:39.916042+05:45 | merolagani | 2026-10-05 17:45:39.916042+05:45 |
+
+<a id="sectors"></a>
+### sectors
+
+The official NEPSE sectors (12 issuer sectors from nepalstock) plus the four extra trading classes shown in trade stats but not in nepalstock's sector list (mutual fund, debenture, promoter share, preference share). A sub-index exists only for issuer sectors and mutual funds.
+
+- **One row per:** one sector or trading class
+- **Rows:** 16
+- **Stored in:** Local · B2 · MotherDuck
+
+| Column | Type | Meaning |
+|---|---|---|
+| `sector_id` | BIGINT | PK: nepalstock id 37–52; 900+ for the extra classes |
+| `name` | VARCHAR | official name, e.g. 'Non Life Insurance' |
+| `regulator` | VARCHAR | e.g. 'Nepal Rastra Bank'; null for the extra classes |
+| `is_issuer_sector` | BOOLEAN | false for mutual fund/debenture/promoter/preference |
+| `sub_index_name` | VARCHAR | e.g. 'BANKING'; null for debenture/promoter/preference |
+| `nepse_index_id` | BIGINT | nepalstock index id, null if no sub-index |
+| `sharehub_index_id` | BIGINT | sharehub index id, null if no sub-index |
+| `ingested_at` | TIMESTAMP WITH TIME ZONE | UTC |
+
+Example rows:
+
+| sector_id | name | regulator | is_issuer_sector | sub_index_name | nepse_index_id | sharehub_index_id | ingested_at |
+|---|---|---|---|---|---|---|---|
+| 37 | Commercial Banks | Nepal Rastra Bank | true | BANKING | 51 | 5 | 2026-10-05 17:44:27.209128+05:45 |
+| 41 | Hydro Power | Nepal Hydropower Board | true | HYDROPOWER | 54 | 8 | 2026-10-05 17:44:27.209128+05:45 |
+| 900 | Mutual Fund | *null* | false | MUTUAL | 66 | 16 | 2026-10-05 17:44:27.209128+05:45 |
 
 <a id="fundamentals_quarterly"></a>
 ### fundamentals_quarterly

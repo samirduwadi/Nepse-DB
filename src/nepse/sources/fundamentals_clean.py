@@ -29,6 +29,7 @@ import polars as pl  # noqa: E402
 from nepse import config, storage  # noqa: E402
 from nepse.sources import _prices_common as pc  # noqa: E402
 from nepse.sources import merolagani_company as mlc  # noqa: E402
+from nepse.sources import sectors as secs  # noqa: E402
 from nepse.sources import yonepse as yn  # noqa: E402
 
 YONEPSE_SNAPSHOT = "latest"
@@ -43,6 +44,8 @@ COMPANIES_SCHEMA: dict[str, pl.DataType] = {
     "name": pl.String,
     "sector": pl.String,
     "instrument_type": pl.String,
+    "sector_id": pl.Int64,
+    "security_class": pl.String,
     "listed_shares": pl.Int64,
     "paid_up_capital": pl.Decimal(18, 2),
     "face_value": pl.Float64,
@@ -301,6 +304,7 @@ def build_companies() -> pl.DataFrame:
         r["_na"] = True
 
     out = []
+    sector_map = secs.symbol_sector_id_map()
     for sym, r in rows.items():
         src = ("merolagani" if r.get("_ml") else
                "nepsealpha" if r.get("_na") else "yonepse")
@@ -311,6 +315,9 @@ def build_companies() -> pl.DataFrame:
             "name": r.get("name") or sym,
             "sector": r.get("sector"),
             "instrument_type": r.get("instrument_type") or "equity",
+            "sector_id": secs.sector_id_of(sym, r.get("sector"), sector_map),
+            "security_class": secs.security_class(r.get("sector"),
+                                                  r.get("instrument_type")),
             "listed_shares": r.get("listed_shares"),
             "paid_up_capital": r.get("paid_up_capital"),
             "face_value": r.get("face_value"),

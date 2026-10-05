@@ -11,8 +11,10 @@ Raw stays source-shaped at `data/raw/<source>/<table>/<key>.parquet`; clean is o
 |---|---|---|---|---|
 | symbol | VARCHAR | no | PK, NEPSE ticker | `NABIL` |
 | name | VARCHAR | no | full name | `Nabil Bank Limited` |
-| sector | VARCHAR | yes | NEPSE sector | `Commercial Banks` |
+| sector | VARCHAR | yes | NEPSE sector (raw text, kept one release) | `Commercial Banks` |
 | instrument_type | VARCHAR | no | equity/mutual_fund/debenture/promoter/preferred | `equity` |
+| sector_id | INTEGER | yes | issuer sector, FK -> sectors.sector_id (null = unknown) | `37` |
+| security_class | VARCHAR | no | equity/promoter_share/mutual_fund/debenture/preference_share | `equity` |
 | listed_shares | BIGINT | yes | units listed | `270569970` |
 | paid_up_capital | DECIMAL(18,2) | yes | NPR | `27056997000.00` |
 | face_value | DOUBLE | yes | NPR per share | `100.0` |
@@ -24,6 +26,7 @@ Raw stays source-shaped at `data/raw/<source>/<table>/<key>.parquet`; clean is o
 | ingested_at | TIMESTAMP | no | UTC | `2026-09-23T06:00:00Z` |
 - PK `symbol`. No partition (small). Validation: symbol unique/uppercase; listed_shares>0; paid_up≈listed×face (±1%).
 - Map: merolagani `Listed Shares/Total Paidup Value/Sector/Company Name`→cols; nepsealpha `masterData.shares_outstnading/book_value + stocksGenralInfo.* + stock_info.sector`→cols; yonepse `profiles.json rows[id→nepse_security_id,symbol,status]`→cols; nepalstock `nots/company/list + nots/security/profile/{id}`→cols; sharesansar company info→cols.
+- `sector_id`/`security_class` (STEP7B): class from the messy `sector` text first (`Mutual Fund`, `Corporate Debenture`/`CORPDEBEN`, `Promotor Share`/`PROMOTSHARE`, `Preferred Stock`), else `instrument_type` (`mutual funds`, `non-convertible debentures`, `preference shares`), default `equity`. Issuer `sector_id` from nepalstock `/api/nots/company/list` (all 160 non-equity listings carry it) and `/api/nots/security/{id}` for the promoter rows; falls back to mapping `sector` text; null for the 4 symbols not in nepalstock (CLBSL, CLBSLP, HEIPO, SABSLP).
 ## 2. symbol_history — renames/mergers; grain: one event
 | name | type | null | description | example |
 |---|---|---|---|---|
@@ -211,5 +214,18 @@ Raw stays source-shaped at `data/raw/<source>/<table>/<key>.parquet`; clean is o
 | fetched_at | TIMESTAMP | no | UTC | `2026-10-05T12:00:00Z` |
 - PK `(source,holiday_date)`. Stored at `data/clean/nepse_holidays/data.parquet`; both sources' rows are kept (no merging); each fetch atomically replaces that source+year. Weekends are not listed.
 - Map: nepalstock `holiday/list?year=` `holidayDate/holidayDescription`→row (2010+); sharehub `holiday?year=&page=` `date/description`→row (2025+, `isActive=false` skipped). sharehub lists 2025-09-18 "Emergency Holiday" although NEPSE traded that day; `calendar.holidays()` therefore prefers nepalstock per year.
+## 13. sectors — official sectors + trading classes; grain: one row per sector
+| name | type | null | description | example |
+|---|---|---|---|---|
+| sector_id | INTEGER | no | PK: nepalstock id 37–52; 900+ for extra classes | `37` |
+| name | VARCHAR | no | official name | `Non Life Insurance` |
+| regulator | VARCHAR | yes | e.g. `Nepal Rastra Bank` | `Nepal Rastra Bank` |
+| is_issuer_sector | BOOLEAN | no | false for mutual fund/debenture/promoter/preference | `true` |
+| sub_index_name | VARCHAR | yes | e.g. `BANKING` (matches indices_daily); null if none | `BANKING` |
+| nepse_index_id | INTEGER | yes | nepalstock index id | `51` |
+| sharehub_index_id | INTEGER | yes | sharehub index id | `5` |
+| ingested_at | TIMESTAMP | no | UTC | `2026-10-05T18:00:00Z` |
+- PK `sector_id`. 12 issuer sectors (nepalstock `/api/nots/sector`) + 4 extra classes: 900 Mutual Fund (sub-index MUTUAL, nepse_index_id 66, sharehub 16), 901 Corporate Debenture, 902 Promoter Share, 903 Preference Share (no sub-index for the last three).
+- Map: nepalstock `nots/sector`→rows; `nots/company/list`+`nots/security/{id}`+`nots/security?nonDelisted=false`→`companies.sector_id`; sharehub `/data/api/v1/index`→`sharehub_index_id`.
 ## Open decisions (deferred)
 - Corporate-action dedup across yonepse/merolagani/sharesansar needs an ID scheme; proposed PK may collide on re-opened issues. Low priority, deferred.

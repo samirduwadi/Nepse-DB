@@ -28,6 +28,7 @@ REJECTS = config.DATA_DIR / "rejects"
 # name -> parquet glob. hive_partitioning is off, so year= dirs add no column.
 SMALL = {
     "companies": "companies/data.parquet",
+    "sectors": "sectors/data.parquet",
     "dividends": "dividends/data.parquet",
     "corporate_actions": "corporate_actions/data.parquet",
     "fundamentals_quarterly": "fundamentals_quarterly/year=*/*.parquet",
