@@ -1,0 +1,32 @@
+name: reach-nepalstock
+
+# Step 6.0: can GitHub's runners use the nepalstock API (wasm token, holidays,
+# market status, market summary)? A few light requests, no secrets.
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/reach_nepalstock.yml"]
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --python 3.12
+      - name: Probe nepalstock
+        shell: uv run python {0}
+        run: |
+          from nepse.sources.holidays import NepalstockClient, parse_nepalstock
+          from nepse import calendar
+          import datetime as dt
+          c = NepalstockClient()
+          rows = parse_nepalstock(c.get_json("/api/nots/holiday/list", {"year": 2026}), 2026, dt.datetime.now(dt.timezone.utc))
+          print(f"holidays 2026: {rows.height} rows (local run: 40)")
+          print("market-open:", calendar.market_status(c))
+          s = c.get_json("/api/nots/market-summary/")
+          print("market-summary:", [(x.get("detail"), x.get("value")) for x in s][:6])
+          c.close()
+      - name: Probe sharehub holidays (backup)
+        run: curl -s -A "Mozilla/5.0" "https://sharehubnepal.com/data/api/v1/holiday?year=2026&page=1" | head -c 300
