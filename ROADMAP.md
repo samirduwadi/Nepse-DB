@@ -1,6 +1,6 @@
 # Roadmap
 
-Status (2026-09-24 23:00): **Floorsheet, fundamentals and prices done locally. Cloud: MotherDuck (small tables) + B2 (floorsheet) set up; OHLCV upload and summaries next, then daily updates.** See "Handoff" below.
+Status (2026-09-24 23:00): **Data caught up to 2026-10-05 (5F). Floorsheet, fundamentals and prices done locally. Cloud: MotherDuck (small tables) + B2 (floorsheet) set up; OHLCV upload and summaries next, then daily updates.** See "Handoff" below.
 
 ## Decided
 - Private GitHub repo: github.com/samirduwadi/Nepse-DB (created 2026-09-24; code and docs only, the data stays out of git)
@@ -71,8 +71,9 @@ Status (2026-09-24 23:00): **Floorsheet, fundamentals and prices done locally. C
 
 **Next, in order:**
 1. ✅ (2026-10-05, 5E) MotherDuck floorsheet + `floorsheet_current_symbols` dropped; OHLCV tables uploaded and verified; `nepse.cloud` no longer uploads the floorsheet.
-2. Propose the floorsheet summary tables for MotherDuck (per symbol/day, per broker/day) and get the owner's approval.
-3. Daily updates on GitHub Actions: they write to B2 (the current month file) + MotherDuck. The secrets `MOTHERDUCK_TOKEN` and `B2_*` go into GitHub secrets (not set yet). Catch up the floorsheet from 2026-09-23 on.
+1b. ✅ (2026-10-05, 5F) Catch-up 09-23 → 10-05: floorsheet (AKT8; 10-05 from ShareHub until AKT8 publishes it), daily totals, prices, OHLCV and adjusted rebuilt; B2 2026-09/10 and MotherDuck refreshed. Fundamentals not refreshed, so new bonus steps show cause `unknown`.
+2. Floorsheet summary tables: proposal in `.tasks/STEP5G_SUMMARIES_PROPOSAL.md`, waiting for the owner's approval and the table-3 storage option.
+3. Daily updates on GitHub Actions: they write to B2 (the current month file) + MotherDuck. The secrets `MOTHERDUCK_TOKEN` and `B2_*` go into GitHub secrets (not set yet). daily_totals can store a zero/partial row when fetched during market hours (09-24 did), and the fetcher skips stored days, so step 6 must only fetch after 15:00 NPT or re-fetch rows that don't match.
 4. Small open items: `nepse compact-log`; 2024-09-01 has no second source; rights book-close dates are missing; 123 equities lack listed_shares.
 
 ## Decisions log
