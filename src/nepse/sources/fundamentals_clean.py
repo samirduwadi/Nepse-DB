@@ -27,6 +27,7 @@ os.environ.setdefault("POLARS_MAX_THREADS", "2")
 import polars as pl  # noqa: E402
 
 from nepse import config, storage  # noqa: E402
+from nepse.sources import _prices_common as pc  # noqa: E402
 from nepse.sources import merolagani_company as mlc  # noqa: E402
 from nepse.sources import yonepse as yn  # noqa: E402
 
@@ -211,16 +212,7 @@ def read_na(symbol: str) -> dict | None:
 
 
 def floorsheet_symbols() -> set[str]:
-    import duckdb
-
-    con = duckdb.connect()
-    try:
-        con.execute("PRAGMA memory_limit='1GB'; PRAGMA threads=2;")
-        rows = con.sql("SELECT DISTINCT symbol FROM read_parquet("
-                       "'data/clean/floorsheet/year=*/*.parquet')").fetchall()
-        return {r[0] for r in rows}
-    finally:
-        con.close()
+    return pc.floorsheet_symbols()
 
 
 # ------------------------------------------------------------- companies

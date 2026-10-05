@@ -1,0 +1,40 @@
+name: weekly
+
+# Step 6.4: weekly fundamentals refresh (yonepse + Merolagani raw -> clean ->
+# adjust -> B2 state + MotherDuck). NepseAlpha is blocked from GitHub, so it is
+# fetched on the PC (scripts/run_nepsealpha_weekly.sh) and read from B2.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish to B2 + MotherDuck"
+        type: boolean
+        default: true
+  schedule:
+    - cron: "15 1 * * 6"   # Saturday 07:00 NPT
+
+concurrency:
+  group: nepse-writer      # GitHub Actions is the only writer; never two at once
+  cancel-in-progress: false
+
+jobs:
+  weekly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
+      B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+      B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
+      B2_BUCKET: ${{ secrets.B2_BUCKET }}
+      B2_ENDPOINT: ${{ secrets.B2_ENDPOINT }}
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+      POLARS_MAX_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --python 3.12
+      - name: nepse weekly
+        run: |
+          args=()
+          [ "${{ inputs.publish }}" = "false" ] && args+=(--no-publish)
+          uv run nepse weekly "${args[@]}"

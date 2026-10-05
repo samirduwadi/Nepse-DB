@@ -43,6 +43,7 @@ herdr agent prompt <name> "Read AGENTS.md, then read and do .tasks/STEPxx_....md
 | run_prices.sh | raw OHLCV (ShareHub, GitHub, nepsetrading adjusted/unadjusted) | done |
 | run_fundamentals.sh / run_fundamentals_clean.sh | raw fundamentals / clean tables | done |
 | run_ohlcv.sh | clean ohlcv_daily build (step 5C) | in progress (builder) |
+| run_nepsealpha_weekly.sh | NepseAlpha refetch (1 req/s) + `nepsealpha-push` to B2 | weekly, PC only |
 
 ## Environment
 - `uv` with the venv **outside** the project: `export UV_PROJECT_ENVIRONMENT=$HOME/.venvs/nepse PATH="$HOME/.local/bin:$PATH"`, then `uv run nepse …` / `uv run pytest`.
@@ -83,6 +84,16 @@ B2 is the store of record (step 6.1). Bundles `state/clean.tar.gz` (all of `data
 - **Prices** are refreshed only for the symbols traded on the accepted days (`--refresh-before <today>` on `sharehub_prices` / `nepsetrading_prices`; symbols fetched today are skipped).
 - **Report:** one line per day (rows, amount, matching sources) plus totals, printed and appended to `$GITHUB_STEP_SUMMARY`. With `NTFY_TOPIC` set, a short message goes to `https://ntfy.sh/<topic>` ("NEPSE daily OK" / "NEPSE daily FAILED", high priority on failure; dates and counts only).
 - Replay test (scratch root): `NEPSE_DATA_DIR=<scratch> uv run nepse sync-down`, then `--floorsheet-month YYYY-MM`, remove the day from the floorsheet, `ingest_log`, totals and OHLCV tables, then `NEPSE_DATA_DIR=<scratch> NEPSE_ML_COUNTS=<missing file> uv run nepse daily --no-restore --no-publish --day YYYY-MM-DD`. (`NEPSE_ML_COUNTS` otherwise points at the real `data/`.)
+
+## Weekly update
+`uv run nepse weekly [--no-restore] [--no-publish] [--ml-symbols SYM ...]` (`src/nepse/weekly.py`, `.github/workflows/weekly.yml`: Saturday 01:15 UTC = 07:00 NPT, same `nepse-writer` concurrency group and secrets as daily, 90 min timeout). Exit 0 = OK, 1 = adjust `verify` found jumps, 2 = an error.
+- **Order:** `sync-down` + `state/nepsealpha.tar.gz` -> fresh yonepse snapshot -> `merolagani_company --refresh-before <today - 6 days> --workers 4 --rate 4` -> `fundamentals_clean --table all` -> adjust `factors`, `adjusted`, `verify` -> `sync-up` + `nepse.cloud --tables companies,dividends,corporate_actions,fundamentals_quarterly,adjustment_factors,ohlcv_adjusted` -> report (row counts before -> after, step summary, ntfy "NEPSE weekly OK/FAILED").
+- **Merolagani raw is not in the state bundles** (~100 MB compressed), so the runner starts with none and fetches all ~830 symbols x 4 pages (~15-20 min at rate 4); `--refresh-before` only matters locally. Any failed symbol = exit 2 and no publish (a partial raw would publish degraded tables). `--ml-symbols` (testing) limits the fetch and implies `--no-publish`.
+- `fundamentals_clean` uses the latest yonepse snapshot dir only, so older snapshots are not needed. The traded-symbol list (`_prices_common.floorsheet_symbols`) now reads `ohlcv_floorsheet` (same 825 symbols as the day files), and `adjust.trading_dates` no longer needs a `floorsheet/` dir, because the runner has no day files in the weekly job.
+- Local test: `NEPSE_DATA_DIR=<scratch> uv run nepse weekly --no-publish --ml-symbols NABIL NICA EBL`. With the real `merolagani_company` raw copied into the scratch root first, the six published tables equal `data/clean/` (ignoring timestamps).
+
+## NepseAlpha (local only)
+NepseAlpha is blocked from GitHub (403). `scripts/run_nepsealpha_weekly.sh` (launch detached, logs to `logs/nepsealpha_weekly.log`) runs `nepsealpha --workers 1 --rate 1 --refresh-before <today>`, then `uv run nepse nepsealpha-push`: a deterministic tar.gz of `data/raw/nepsealpha/` uploaded single-part (ETag-verified, skipped when the MD5 is unchanged) to `state/nepsealpha.tar.gz`. It is a separate object, not part of `VERSION.json`, and sync-up/sync-down never touch it (the nepsealpha dir is excluded from the raw bundle, manifest included), so it cannot conflict with the GitHub writer. The weekly job downloads it; if the PC was off, the previous upload is reused.
 
 ## Source rules of thumb
 - **Rate limits:** Chukul about 1 req/s per IP (429 above that). ShareHub is clean up to 20 req/s (we use 10–14). nepsetrading is clean to 12 (we use 8). Merolagani is server-bound at about 40 req/min regardless of workers; use ≤12 workers, since 16 heavy workers once coincided with an outage. NepseAlpha 1 req/s, and it's **blocked from GitHub Actions** (403).

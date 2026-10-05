@@ -113,16 +113,22 @@ def manifest_done_symbols(source: str,
 
 
 def floorsheet_symbols() -> set[str]:
-    """Every distinct symbol in our clean floorsheet (read-only DuckDB)."""
+    """Every distinct traded symbol (read-only DuckDB).
+
+    Read from ``ohlcv_floorsheet`` (derived from every floorsheet day, and part
+    of the state bundle) so a runner without the floorsheet files gets the same
+    set; falls back to the clean floorsheet day files when it does not exist.
+    """
     import duckdb
 
+    clean = Path(config.CLEAN_DIR)
+    glob = clean / "ohlcv_floorsheet" / "year=*" / "data.parquet"
+    if not any(glob.parent.parent.glob("year=*/data.parquet")):
+        glob = clean / "floorsheet" / "year=*" / "*.parquet"
     con = duckdb.connect()
     try:
         con.execute("PRAGMA memory_limit='1GB'; PRAGMA threads=2;")
-        rows = con.sql(
-            "SELECT DISTINCT symbol FROM read_parquet("
-            "'data/clean/floorsheet/year=*/*.parquet') ORDER BY 1"
-        ).fetchall()
+        rows = con.sql(f"SELECT DISTINCT symbol FROM read_parquet('{glob}') ORDER BY 1").fetchall()
         return {r[0] for r in rows}
     finally:
         con.close()

@@ -3,6 +3,7 @@
     nepse sync-up [--init] [--force]
     nepse sync-down [--dest DIR] [--force]
     nepse sync-down --floorsheet-month YYYY-MM [--dest DIR] [--force]
+    nepse nepsealpha-push
 
 GitHub runners start empty, so the daily job restores its state from B2 and
 writes it back. Two deterministic ``.tar.gz`` bundles (same files, same MD5)
@@ -17,6 +18,12 @@ covered file at the last sync, so ``sync-up`` refuses a stale base and
 ``sync-down`` refuses to overwrite local changes (``--force`` overrides both).
 The floorsheet itself stays monthly (``nepse.b2``); ``--floorsheet-month``
 splits one month file back into the per-day clean files.
+
+NepseAlpha is blocked from GitHub (403), so the PC fetches it and
+``nepsealpha-push`` uploads ``data/raw/nepsealpha/`` as ``state/nepsealpha.tar.gz``
+(roadmap step 6.4). That object is separate from VERSION and from the two
+bundles: sync-up and sync-down never touch it, so it cannot conflict with the
+GitHub writer. The weekly job downloads it (``nepsealpha_restore``).
 """
 from __future__ import annotations
 
@@ -40,6 +47,7 @@ RAW_PREFIXES = ("sharehub/prices/", "nepsetrading/prices_adjusted/",
                 "nepsetrading/prices_unadjusted/", "github_prices/")
 RAW_EXCLUDED = ("merolagani_company", "nepsealpha", "yonepse")
 STATE_FILE = ".state_version"
+NEPSEALPHA_KEY = "state/nepsealpha.tar.gz"
 
 
 def bundle_key(name: str) -> str:
@@ -306,10 +314,74 @@ def split_month(s3, bucket: str, month: str, *, dest: Path | None = None,
     return written
 
 
+# --- nepsealpha (PC-fetched, read by the weekly job) -------------------------------
+
+def nepsealpha_files(data: Path) -> list[str]:
+    """Sorted POSIX paths (relative to ``data``) of the NepseAlpha raw files."""
+    out = []
+    for root, _, names in os.walk(data / "raw" / "nepsealpha"):
+        out += [Path(root, n).relative_to(data).as_posix() for n in names if not _is_tmp(n)]
+    return sorted(out)
+
+
+def nepsealpha_push(s3, bucket: str, *, data: Path | None = None) -> bool:
+    """Upload the NepseAlpha raw dir; False when the remote MD5 is already equal."""
+    from botocore.exceptions import ClientError
+
+    data = data or config.DATA_DIR
+    rels = nepsealpha_files(data)
+    if not rels:
+        raise SystemExit("nepsealpha-push: no files under raw/nepsealpha")
+    with tempfile.TemporaryDirectory(prefix="nepse_sync_") as tmp:
+        path = Path(tmp) / "nepsealpha.tar.gz"
+        md5 = build_bundle(data, rels, path)
+        try:
+            remote = s3.head_object(Bucket=bucket, Key=NEPSEALPHA_KEY)["ETag"].strip('"')
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") not in ("404", "NoSuchKey", "NotFound"):
+                raise
+            remote = None
+        if remote == md5:
+            print(f"nepsealpha-push: unchanged ({len(rels)} files), skipped", flush=True)
+            return False
+        s3.upload_file(str(path), bucket, NEPSEALPHA_KEY, Config=_single_part())
+        etag = s3.head_object(Bucket=bucket, Key=NEPSEALPHA_KEY)["ETag"].strip('"')
+        if etag != md5:
+            raise RuntimeError(f"{NEPSEALPHA_KEY}: remote ETag {etag} != local MD5 {md5}")
+        print(f"nepsealpha-push: {len(rels)} files, {path.stat().st_size / 1e6:.1f} MB", flush=True)
+    return True
+
+
+def nepsealpha_restore(s3, bucket: str, *, data: Path | None = None) -> int | None:
+    """Extract ``state/nepsealpha.tar.gz`` into ``raw/nepsealpha``; None if absent."""
+    from botocore.exceptions import ClientError
+
+    data = data or config.DATA_DIR
+    data.mkdir(parents=True, exist_ok=True)  # the staging dir shares its filesystem
+    with tempfile.TemporaryDirectory(prefix=".nepsealpha_", dir=data) as tmp:
+        path = Path(tmp) / "nepsealpha.tar.gz"
+        try:
+            s3.download_file(bucket, NEPSEALPHA_KEY, str(path))
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") not in ("404", "NoSuchKey", "NotFound"):
+                raise
+            print("nepsealpha: no object on B2, skipped", flush=True)
+            return None
+        names = extract_bundle(path, Path(tmp) / "x")
+        for rel in names:
+            target = data / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(Path(tmp) / "x" / rel, target)
+    print(f"nepsealpha: restored {len(names)} files", flush=True)
+    return len(names)
+
+
 def run(cmd: str, args) -> None:
     s3, bucket = b2.client()
     s3 = Counted(s3)
-    if cmd == "sync-up":
+    if cmd == "nepsealpha-push":
+        nepsealpha_push(s3, bucket)
+    elif cmd == "sync-up":
         sync_up(s3, bucket, init=args.init, force=args.force)
     elif args.floorsheet_month:
         split_month(s3, bucket, args.floorsheet_month,

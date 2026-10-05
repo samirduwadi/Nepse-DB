@@ -136,6 +136,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                     help="Overwrite local changes / existing day files")
     sd.add_argument("--floorsheet-month", default=None, metavar="YYYY-MM",
                     help="Split that B2 month file into per-day clean files")
+    sub.add_parser("nepsealpha-push", help="Upload data/raw/nepsealpha to B2 (state/nepsealpha.tar.gz)")
+    wk = sub.add_parser("weekly", help="Weekly fundamentals refresh: raw -> clean -> adjust -> publish")
+    wk.add_argument("--no-publish", action="store_true", help="Skip sync-up / MotherDuck")
+    wk.add_argument("--no-restore", action="store_true", help="Skip the B2 state restore")
+    wk.add_argument("--ml-symbols", nargs="*", default=None, metavar="SYM",
+                    help="Testing: fetch only these merolagani symbols (implies --no-publish)")
     da = sub.add_parser("daily", help="Daily update: pending days -> floorsheet, prices, OHLCV, publish")
     da.add_argument("--day", default=None, metavar="YYYY-MM-DD",
                     help="Process only this day (forced, even if already done)")
@@ -939,10 +945,16 @@ def main(argv: list[str] | None = None) -> None:
         cmd_holidays(args)
     elif args.cmd == "calendar-check":
         cmd_calendar_check(args)
-    elif args.cmd in ("sync-up", "sync-down"):
+    elif args.cmd in ("sync-up", "sync-down", "nepsealpha-push"):
         from nepse import sync
 
         sync.run(args.cmd, args)
+    elif args.cmd == "weekly":
+        from nepse import weekly
+
+        code = weekly.run(args)
+        if code:
+            raise SystemExit(code)
     elif args.cmd == "daily":
         from nepse import daily
 

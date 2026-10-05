@@ -244,7 +244,7 @@ def trading_dates(clean_daily_available: bool = True, symbol: str | None = None)
     runner restores only the current month) gives the same calendar.
     """
     floor = Path(config.CLEAN_DIR) / "floorsheet"
-    if clean_daily_available and floor.exists():
+    if clean_daily_available:  # a runner may have no floorsheet dir at all
         days: set[dt.date] = set()
         files = sorted(floor.glob("year=*/*.parquet"))
         if files:
