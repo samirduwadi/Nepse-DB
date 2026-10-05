@@ -38,6 +38,9 @@ SMALL = {
     "nepse_holidays": "nepse_holidays/data.parquet",
     "market_summary_daily": "market_summary_daily/data.parquet",
     "indices_daily": "indices_daily/year=*/*.parquet",
+    "share_issues": "share_issues/data.parquet",
+    "mergers": "mergers/data.parquet",
+    "proposed_dividends": "proposed_dividends/data.parquet",
 }
 # Uploaded only when named in --tables (after steps 5C/6C are verified).
 OHLCV = {

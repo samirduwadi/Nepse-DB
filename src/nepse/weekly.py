@@ -8,7 +8,9 @@
 2. raw refresh: a fresh yonepse snapshot and merolagani_company (symbols not
    fetched since 6 days ago; a runner has none, so it fetches them all). Any
    failed symbol is an error and nothing is published, since ``fundamentals_clean``
-   would otherwise publish a degraded table;
+   would otherwise publish a degraded table; then ``sectors`` and the
+   sharesansar tables (``share_issues``, ``mergers``, ``proposed_dividends``,
+   plus the rights book-close top-up), all non-fatal;
 3. ``fundamentals_clean --table all``, then the adjust stages (``verify`` jumps
    -> exit 1, no publish);
 4. publish: ``sync-up`` and MotherDuck (``nepse.cloud --tables ...``);
@@ -33,8 +35,11 @@ from nepse import cloud, daily
 REFRESH_DAYS = 6
 ML_WORKERS = 4
 ML_RATE = 4.0
+# ShareHub announcement requests the weekly run may spend on book-close dates.
+BOOK_CLOSE_BUDGET = 25
 PUBLISH_TABLES = ("companies", "sectors", "dividends", "corporate_actions",
-                  "fundamentals_quarterly", "adjustment_factors", "ohlcv_adjusted")
+                  "fundamentals_quarterly", "adjustment_factors", "ohlcv_adjusted",
+                  "share_issues", "mergers", "proposed_dividends")
 log = daily.log
 
 
@@ -121,6 +126,32 @@ def refresh_sectors(rep: Report) -> None:
         rep.lines.append(f"sectors: refresh FAILED (kept old table): {exc}")
 
 
+def refresh_sharesansar(rep: Report) -> None:
+    """Refresh share_issues / mergers / proposed_dividends; non-fatal.
+
+    Also tops up the rights book-close dates from the cached ShareHub
+    announcements (one request per new symbol, at most 25 per run so a run
+    stays short).
+    """
+    from nepse.sources import sharesansar as ss
+
+    try:
+        stats = ss.run(fetch=True)
+        rep.lines.append("sharesansar: " + ", ".join(
+            f"{k} {v}" for k, v in stats.items()))
+    except Exception as exc:  # noqa: BLE001 - non-fatal
+        log(f"sharesansar refresh failed, keeping old tables: {exc}")
+        rep.lines.append(f"sharesansar: refresh FAILED (kept old tables): {exc}")
+        return
+    try:
+        bc = ss.fill_rights_book_close(budget=BOOK_CLOSE_BUDGET)
+        rep.lines.append(f"rights book close: matched {bc['matched']}, "
+                         f"unmatched {bc['unmatched']}")
+    except Exception as exc:  # noqa: BLE001 - non-fatal
+        log(f"rights book close failed: {exc}")
+        rep.lines.append(f"rights book close: FAILED (kept old dates): {exc}")
+
+
 def build_clean() -> None:
     from nepse.sources import fundamentals_clean
 
@@ -145,6 +176,7 @@ def _run(args: argparse.Namespace, rep: Report) -> None:
     if rep.error:
         return
     refresh_sectors(rep)
+    refresh_sharesansar(rep)
     build_clean()
     if not daily.run_adjust(rep, []):
         rep.verify_failed = True

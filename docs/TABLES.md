@@ -7,7 +7,7 @@ The formal rules (keys, checks, source mappings) live in `docs/SCHEMA.md`. Live 
 
 - **Trades:** [`floorsheet`](#floorsheet) (102,337,948), [`floorsheet_daily_totals`](#floorsheet_daily_totals) (5,304), [`market_summary_daily`](#market_summary_daily) (232), [`brokers`](#brokers) (92)
 - **Prices:** [`indices_daily`](#indices_daily) (51,964), [`ohlcv_daily`](#ohlcv_daily) (645,937), [`ohlcv_adjusted`](#ohlcv_adjusted) (645,937), [`adjustment_factors`](#adjustment_factors) (1,948), [`ohlcv_floorsheet`](#ohlcv_floorsheet) (583,900), [`ohlcv_adjusted_ref`](#ohlcv_adjusted_ref) (590,847), [`ohlcv_disagreements`](#ohlcv_disagreements) (132,111)
-- **Companies & fundamentals:** [`companies`](#companies) (905), [`fundamentals_quarterly`](#fundamentals_quarterly) (4,281), [`dividends`](#dividends) (2,492), [`corporate_actions`](#corporate_actions) (1,940), [`symbol_history`](#symbol_history) (1)
+- **Companies & fundamentals:** [`companies`](#companies) (905), [`fundamentals_quarterly`](#fundamentals_quarterly) (4,281), [`dividends`](#dividends) (2,492), [`corporate_actions`](#corporate_actions) (1,940), [`proposed_dividends`](#proposed_dividends) (179), [`share_issues`](#share_issues) (815), [`mergers`](#mergers) (198), [`symbol_history`](#symbol_history) (1)
 - **Calendar & pipeline:** [`nepse_holidays`](#nepse_holidays) (1,886), [`ingest_log`](#ingest_log) (3,895)
 
 ## Trades
@@ -541,6 +541,124 @@ Example rows:
 | old_symbol | new_symbol | effective_date | event_type | ratio | source | ingested_at |
 |---|---|---|---|---|---|---|
 | NIB | NIMB | 2023-02-23 | rename | *null* | floorsheet | 2026-09-24 11:20:34.777432+05:45 |
+
+<a id="share_issues"></a>
+### share_issues
+
+Every share issue sharesansar lists: IPO, FPO, rights, mutual fund and auction issues, with the dates, units, price and issue manager. Rights book-close dates are filled from ShareHub announcements where a source states one.
+
+- **One row per:** one issue
+- **Rows:** 815 (right 322, ipo 268, auction 124, mutual_fund 77, fpo 23, other 1)
+- **Stored in:** Local (B2 · MotherDuck on publish)
+
+| Column | Type | Meaning |
+|---|---|---|
+| `symbol` | VARCHAR | PK part |
+| `issue_type` | VARCHAR | PK part: ipo, fpo, right, mutual_fund, auction, other |
+| `company_name` | VARCHAR | legal name |
+| `share_type` | VARCHAR | sharesansar's share class text |
+| `company_id` | BIGINT | sharesansar company id |
+| `units` | DOUBLE | total units issued |
+| `price` | DOUBLE | issue price NPR |
+| `price_low` | DOUBLE | auction price range low |
+| `price_high` | DOUBLE | auction price range high |
+| `ratio` | VARCHAR | rights only, as written, e.g. 1:0.56621279 |
+| `open_date` | DATE | PK part: subscription opens (null while only announced) |
+| `close_date` | DATE | subscription closes |
+| `extended_close_date` | DATE | later closing date when the issue is listed twice |
+| `book_close_date` | DATE | rights record date (only 0-60 days before `open_date`) |
+| `book_close_raw` | VARCHAR | that date as written, `4/27/2082 BS` when Bikram Sambat |
+| `final_date` | DATE | allotment / final date |
+| `listing_date` | DATE | NEPSE listing date |
+| `announcement_date` | DATE | from the announcement url slug |
+| `issue_manager` | VARCHAR | underwriter / issue manager |
+| `status` | VARCHAR | announced/upcoming/open/closed/allocated/listed |
+| `status_code` | INTEGER | sharesansar raw status (-2 announced, 1 otherwise) |
+| `right_eligibility_url` | VARCHAR | eligibility notice link |
+| `announcement_url` | VARCHAR | offer letter / result announcement |
+| `source` | VARCHAR | sharesansar |
+| `ingested_at` | TIMESTAMP WITH TIME ZONE | UTC |
+
+Example rows:
+
+| symbol | issue_type | ratio | units | price | open_date | close_date | book_close_date | book_close_raw | status | issue_manager | ingested_at |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| HPPL | right | 1:0.5 | 5327085.0 | 100.0 | 2026-04-30 | 2026-05-20 | 2026-03-24 | 3/24/2026 | listed | Global IME Capital Limited | 2026-10-06 02:11:31.095974+05:45 |
+| CITY | right | 1:0.80 | 13392000.0 | 100.0 | 2025-09-08 | 2025-10-12 | 2025-08-12 | 4/27/2082 BS | listed | Prabhu Capital Limited | 2026-10-06 02:11:31.095974+05:45 |
+| DORDI | right | 1:0.56621279 | 11938714.58 | 100.0 | *null* | *null* | *null* | *null* | announced | NIC Asia Capital Limited | 2026-10-06 02:11:31.095974+05:45 |
+
+<a id="mergers"></a>
+### mergers
+
+Mergers and acquisitions with their participants, swap ratio and the MoU/approval/final dates. Feeds `symbol_history` (not changed here).
+
+- **One row per:** one merger or acquisition
+- **Rows:** 198 (194 completed, 4 in process)
+- **Stored in:** Local (B2 · MotherDuck on publish)
+
+| Column | Type | Meaning |
+|---|---|---|
+| `new_symbol` | VARCHAR | PK part: the surviving company's ticker |
+| `new_name` | VARCHAR | PK part: its name |
+| `merged_names` | VARCHAR | PK part: participants, ` \| ` separated |
+| `status` | VARCHAR | PK part: completed / in_process |
+| `merger_id` | BIGINT | sharesansar company id (null while in process) |
+| `participant_count` | INTEGER | how many names in `merged_names` |
+| `swap_ratio` | VARCHAR | as written, e.g. `100 : 79 : 70` |
+| `status_code` | INTEGER | sharesansar `statusid` |
+| `action` | VARCHAR | merger / acquisition / unknown |
+| `sector` | VARCHAR | sharesansar sector name |
+| `agreement_date` | DATE | MoU date |
+| `approval_date` | DATE | transaction date |
+| `final_date` | DATE | completion / final approval |
+| `joint_trading_date` | DATE | always null (not served) |
+| `joint_trading_flag` | INTEGER | `tradingid` 0/1 |
+| `source` | VARCHAR | sharesansar |
+| `ingested_at` | TIMESTAMP WITH TIME ZONE | UTC |
+
+Example rows:
+
+| new_symbol | new_name | merged_names | swap_ratio | status | agreement_date | final_date | ingested_at |
+|---|---|---|---|---|---|---|---|
+| CZBIL | Citizens Bank International Limited | Tinau Mission Development Bank Limited \| Citizens Bank International Limited | 100:96 | completed | 2020-10-17 | *null* | 2026-10-06 02:26:31.203127+05:45 |
+| LBL | Laxmi Bank Limited | Laxmi Bank Limited \| Hisef Finance Limited | 1:1 | completed | *null* | 2004-04-02 | 2026-10-06 02:26:31.203127+05:45 |
+| *null* | *null* | Muktinath Bikas Bank Limited \| Janaki Finance Company Limited \| Sindhu Bikas Bank Limited | *null* | in_process | 2026-09-04 | *null* | 2026-10-06 02:26:31.203127+05:45 |
+
+<a id="proposed_dividends"></a>
+### proposed_dividends
+
+Proposed and announced dividends (cash, bonus) with the book close, bonus listing and distribution dates, for the latest two fiscal years.
+
+- **One row per:** one symbol × fiscal year
+- **Rows:** 179 (2081/2082: 96, 2082/2083: 83)
+- **Stored in:** Local (B2 · MotherDuck on publish)
+
+| Column | Type | Meaning |
+|---|---|---|
+| `symbol` | VARCHAR | PK part |
+| `fiscal_year` | VARCHAR | PK part, Bikram year as written, e.g. 2082/2083 |
+| `company_name` | VARCHAR | legal name |
+| `cash_pct` | DOUBLE | cash dividend % |
+| `bonus_pct` | DOUBLE | bonus share % |
+| `total_pct` | DOUBLE | total % |
+| `announcement_date` | DATE | board announcement |
+| `book_close_date` | DATE | from `bookclose_date`, e.g. `2026-09-04 [Closed]` |
+| `book_close_state` | VARCHAR | the bracketed state, e.g. Closed |
+| `bonus_listing_date` | DATE | bonus share listing |
+| `distribution_date` | DATE | distribution |
+| `published_date` | DATE | when sharesansar published the row |
+| `close_price` | DOUBLE | close price that day |
+| `status_code` | INTEGER | sharesansar status (1 published, -1 proposed) |
+| `source` | VARCHAR | sharesansar |
+| `ingested_at` | TIMESTAMP WITH TIME ZONE | UTC |
+
+Example rows:
+
+| symbol | fiscal_year | cash_pct | bonus_pct | total_pct | announcement_date | book_close_date | bonus_listing_date | ingested_at |
+|---|---|---|---|---|---|---|---|---|
+| BHCL | 2082/2083 | 0.5263 | 10.0 | 10.5263 | 2026-09-17 | 2026-10-05 | *null* | 2026-10-06 02:11:31.65837+05:45 |
+| AHPC | 2082/2083 | 0.263 | 5.0 | 5.263 | 2026-09-14 | 2026-09-29 | *null* | 2026-10-06 02:11:31.65837+05:45 |
+| MKCL | 2081/2082 | 0.42 | 8.0 | 8.42 | 2025-10-12 | 2025-10-31 | 2025-12-29 | 2026-10-06 02:11:31.65837+05:45 |
 
 ## Calendar & pipeline
 

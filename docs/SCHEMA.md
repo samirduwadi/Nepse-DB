@@ -243,5 +243,83 @@ Raw stays source-shaped at `data/raw/<source>/<table>/<key>.parquet`; clean is o
 - PK `trade_date`. Stored at `data/clean/market_summary_daily/data.parquet`, rewritten atomically; the daily job upserts the same date, keeping whichever row has a market cap.
 - Backfill (nepalstock `GET /api/nots/market-summary-history`) is 232 rows = 2025-10-07..2026-10-05 and ignores `page/size/limit`, so one year is the full depth; market cap for those days cannot be recovered and stays null (sharehub `date-wise-market-summary`/`date-wise-market-cap` return 404). Market cap is collected only from `GET /api/nots/market-summary/` snapshotted after each accepted session, so it accumulates from now on.
 - Cross-check: `turnover/traded_shares/transactions` must equal `floorsheet_daily_totals` (nepalstock, else sharehub, else nepsetrading) on the same day, turnover within 0.01. 229/232 days match (2026-03-26, 2026-07-29, 2026-09-16 differ by exactly one trade; sharehub and nepsetrading agree with each other there).
+## 15. share_issues — one row per share issue (IPO/FPO/rights/mutual fund/auction); grain: one issue
+| name | type | null | description | example |
+|---|---|---|---|---|
+| symbol | VARCHAR | no | PK part: NEPSE ticker | `HPPL` |
+| company_name | VARCHAR | yes | legal name | `Himalayan Power Partner Limited` |
+| issue_type | VARCHAR | no | PK part: `ipo`, `fpo`, `right`, `mutual_fund`, `auction`, `other` | `right` |
+| share_type | VARCHAR | yes | sharesansar's `displayable_share_type` | `Others` |
+| company_id | BIGINT | yes | sharesansar company id | `464` |
+| units | DOUBLE | yes | total units issued | `1000000.0` |
+| price | DOUBLE | yes | issue price, NPR | `100.0` |
+| price_low | DOUBLE | yes | auction price range low | `495.0` |
+| price_high | DOUBLE | yes | auction price range high | `500.0` |
+| ratio | VARCHAR | yes | rights only, as written (`1:1`, `1: 0.56621279`) | `1:1` |
+| open_date | DATE | yes | subscription opens | `2026-04-30` |
+| close_date | DATE | yes | subscription closes | `2026-05-04` |
+| extended_close_date | DATE | yes | later closing date when sharesansar lists the issue twice | `2011-11-19` |
+| book_close_date | DATE | yes | rights record date, only when a source states it 0-60 days before `open_date` | `2026-03-24` |
+| book_close_raw | VARCHAR | yes | the date as written (`3/24/2026`, `4/27/2082 BS`) | `4/27/2082 BS` |
+| final_date | DATE | yes | allotment/final date | `2026-05-11` |
+| listing_date | DATE | yes | NEPSE listing date | `2026-05-20` |
+| announcement_date | DATE | yes | from the announcement url slug (`...-2026-08-25`) | `2026-08-25` |
+| issue_manager | VARCHAR | yes | underwriter/issue manager | `NMB Capital Limited` |
+| status | VARCHAR | no | `announced`, `upcoming`, `open`, `closed`, `allocated`, `listed` | `listed` |
+| status_code | INTEGER | yes | sharesansar's raw status (-2 announced, 1 otherwise) | `1` |
+| right_eligibility_url | VARCHAR | yes | eligibility notice link | `https://www.nicasiacapital.com/bonus-share` |
+| announcement_url | VARCHAR | yes | offer letter / result announcement | `https://www.sharesansar.com/announcementdetail/...` |
+| source | VARCHAR | no | `sharesansar` | `sharesansar` |
+| ingested_at | TIMESTAMP | no | UTC | `2026-10-06T15:30:00Z` |
+- PK `(symbol, issue_type, open_date)`. Stored at `data/clean/share_issues/data.parquet`, rewritten atomically; the raw caches are `data/raw/sharesansar/existing-issues_type<N>.json`.
+- Map: sharesansar `GET /existing-issues?type=1..6&draw=1&start=N&length=50` (DataTables JSON, `X-Requested-With: XMLHttpRequest`, 1 req/s). Type meanings confirmed from the rows: 1 IPO to the public (268), 2 FPO (23), 3 rights (323, the only type with a `ratio_value`), 4 mutual fund (77, price 10), 5 auction for affected locals (124), 6 one 2015 row of another kind (`other`). **The endpoint answers HTTP 202 with an empty shell for `length>=60`, so pages are 50 rows.**
+- `status`: sharesansar only sends -2 and 1, so the rest is read off the dates (listed when `listing_date`, allocated when `final_date` has passed, else upcoming/open/closed).
+- `book_close_date` is not served by sharesansar, and its `/events/<date>` pages only carry dividend/AGM closures (no rights closure exists for the two latest rights). It comes from sharehub `GET /data/api/v1/announcement?symbol=X&pageIndex=N` (10 items per page whatever `pageSize` says, items repeat across pages, cache in `data/raw/sharehub/announcement_<symbol>.json`), whose bodies read `Book Close Date : M/D/YYYY` in **both** Gregorian and Bikram Sambat; BS years are converted with `nepali_datetime`. A candidate is only accepted when it lies 0-60 days before `open_date` and the announcement mentions rights (9 of 322 rights matched; the rest stay null).
+- Cross-check vs `corporate_actions` rights: 173 (symbol, ratio) pairs overlap after normalising the ratio text, 134 exist only here, and all 289 of our rights rows still have no book close date.
+## 16. mergers — one row per merger/acquisition; grain: one merger
+| name | type | null | description | example |
+|---|---|---|---|---|
+| merger_id | BIGINT | yes | sharesansar company id of the surviving company (null while in process) | `47` |
+| new_symbol | VARCHAR | yes | PK part: the surviving/merged company's ticker | `PFL` |
+| new_name | VARCHAR | yes | PK part: its name | `Pokhara Finance Limited` |
+| merged_names | VARCHAR | yes | PK part: the participants, ` \| ` separated | `Pokhara Finance Limited \| Samriddhi Finance Company Limited` |
+| participant_count | INTEGER | yes | how many names in `merged_names` | `2` |
+| swap_ratio | VARCHAR | yes | as written (`1:1`, `100 : 79 : 70`) | `1:1` |
+| status | VARCHAR | no | `completed` (type=1) or `in_process` (type=0) | `completed` |
+| status_code | INTEGER | yes | sharesansar `statusid` | `1` |
+| action | VARCHAR | no | `merger`, `acquisition`, `unknown` (sharesansar `action` 1/0/empty) | `merger` |
+| sector | VARCHAR | yes | sharesansar sector name | `Finance` |
+| agreement_date | DATE | yes | MoU date | `2025-07-20` |
+| approval_date | DATE | yes | transaction date | `2026-05-01` |
+| final_date | DATE | yes | completion/final approval | `2004-04-02` |
+| joint_trading_date | DATE | yes | always null, the source has no such date | `null` |
+| joint_trading_flag | INTEGER | yes | `tradingid` (0/1) | `1` |
+| source | VARCHAR | no | `sharesansar` | `sharesansar` |
+| ingested_at | TIMESTAMP | no | UTC | `2026-10-06T15:30:00Z` |
+- PK `(new_symbol, merged_names, status)`. Stored at `data/clean/mergers/data.parquet`; raw cache `data/raw/sharesansar/merger-acquisition_type<N>.json`. 198 rows = 194 completed + 4 in process; the in-process rows carry no company row at all, so their symbol/name are null.
+- Map: sharesansar `GET /merger-acquisition?type=1|0`, `companies` split on `&`/`and` (sharesansar writes both, sometimes double-escaped as `&amp;nbsp;`), `discmpname`/`company` for the surviving company.
+- Cross-check vs `symbol_history`: only NIMB is there, so 193 completed mergers are missing from it (new symbol, participants, swap ratio, final date all available here). A later step must fill `symbol_history`; this step does not touch it.
+## 17. proposed_dividends — announced/proposed dividends; grain: one symbol × fiscal year
+| name | type | null | description | example |
+|---|---|---|---|---|
+| symbol | VARCHAR | no | PK part | `MKCL` |
+| fiscal_year | VARCHAR | no | PK part, sharesansar's Bikram year (`2081/2082`) | `2081/2082` |
+| company_name | VARCHAR | yes | legal name | `Muktinath Krishi Company Limited` |
+| cash_pct | DOUBLE | yes | cash dividend % | `0.42` |
+| bonus_pct | DOUBLE | yes | bonus share % | `8.0` |
+| total_pct | DOUBLE | yes | total % | `8.42` |
+| announcement_date | DATE | yes | board announcement | `2025-10-12` |
+| book_close_date | DATE | yes | from `bookclose_date` (`2025-10-31 [Closed]`) | `2025-10-31` |
+| book_close_state | VARCHAR | yes | the bracketed state, e.g. `Closed` | `Closed` |
+| bonus_listing_date | DATE | yes | bonus share listing | `2025-12-29` |
+| distribution_date | DATE | yes | distribution date | `2026-01-20` |
+| published_date | DATE | yes | when sharesansar published the row | `2026-10-05` |
+| close_price | DOUBLE | yes | close price on the day of the row | `780.0` |
+| status_code | INTEGER | yes | sharesansar `status` (1 published, -1 proposed) | `1` |
+| source | VARCHAR | no | `sharesansar` | `sharesansar` |
+| ingested_at | TIMESTAMP | no | UTC | `2026-10-06T15:30:00Z` |
+- PK `(symbol, fiscal_year)`. Stored at `data/clean/proposed_dividends/data.parquet`; raw cache `data/raw/sharesansar/proposed-dividend_typeLATEST.json`. 179 rows = the latest two fiscal years (2081/2082: 96, 2082/2083: 83).
+- Map: sharesansar `GET /proposed-dividend?type=LATEST` (`type=YEARWISE&year=2081/2082` returns 0 rows, so only LATEST is used).
+- Cross-check vs `dividends`: for 2082/2083 both tables have 85 rows and the 5 spot-checked symbols match on bonus and cash % exactly.
 ## Open decisions (deferred)
 - Corporate-action dedup across yonepse/merolagani/sharesansar needs an ID scheme; proposed PK may collide on re-opened issues. Low priority, deferred.

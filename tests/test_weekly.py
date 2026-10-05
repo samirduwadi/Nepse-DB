@@ -45,6 +45,7 @@ def _stub(monkeypatch, *, fail_at: str | None = None, jumps: bool = False,
     monkeypatch.setattr(weekly, "table_counts", lambda: {t: 1 for t in weekly.PUBLISH_TABLES})
     monkeypatch.setattr(weekly, "build_clean", step("clean"))
     monkeypatch.setattr(weekly, "refresh_sectors", step("sectors"))
+    monkeypatch.setattr(weekly, "refresh_sharesansar", step("sharesansar"))
     monkeypatch.setattr(weekly, "publish", lambda tables: calls.append("publish:" + ",".join(tables)))
 
     def raw(today, ml_symbols, rep):  # noqa: ANN001, ANN202
@@ -67,9 +68,8 @@ def test_weekly_order_and_publish(monkeypatch, tmp_path) -> None:
     sent: list[tuple] = []
     monkeypatch.setattr(daily, "notify", lambda *a: sent.append(a))
     assert weekly.run(_args()) == 0
-    assert calls == ["restore", "raw", "sectors", "clean", "adjust",
-                     "publish:companies,sectors,dividends,corporate_actions,fundamentals_quarterly,"
-                     "adjustment_factors,ohlcv_adjusted"]
+    assert calls == ["restore", "raw", "sectors", "sharesansar", "clean", "adjust",
+                     "publish:" + ",".join(weekly.PUBLISH_TABLES)]
     assert "companies: 1 -> 1" in out.read_text()
     assert sent[0][0] == "NEPSE weekly OK" and sent[0][2] is False
 
@@ -77,7 +77,7 @@ def test_weekly_order_and_publish(monkeypatch, tmp_path) -> None:
 def test_weekly_no_publish_and_no_restore(monkeypatch) -> None:
     calls = _stub(monkeypatch)
     assert weekly.run(_args(no_publish=True, no_restore=True)) == 0
-    assert calls == ["raw", "sectors", "clean", "adjust"]
+    assert calls == ["raw", "sectors", "sharesansar", "clean", "adjust"]
 
 
 def test_ml_symbols_never_publish(monkeypatch) -> None:
