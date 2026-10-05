@@ -24,7 +24,7 @@ Status (2026-09-24 23:00): **Floorsheet, fundamentals and prices done locally. C
 2. ✅ Prices (OHLCV): raw downloads (ShareHub 627 symbols, GitHub 366, nepsetrading 1,302 series); `ohlcv_daily` 643,797 rows / 824 symbols, 1995→today (5C) + `open_fixed`/`ohlc_valid` (5D); `ohlcv_adjusted` + 1,938 adjustment factors (6C/6D; NABIL within 0.5% of nepsetrading on 3,358/3,360 days)
 3. ✅ Company list and fundamentals: companies 905, dividends 2,488, corporate_actions 1,937, fundamentals_quarterly 4,281 (504 symbols)
 4. ✅ Floorsheet: 2014-05-05 → 2026-09-22, 2,773 days, 101,930,404 trades (report: .tasks/STEP4_FINAL_REPORT.md)
-5. Migrate the data to the cloud: ⏳ MotherDuck `nepse` has the small tables + views; floorsheet → B2 monthly Parquet (`python -m nepse.b2`, `scripts/run_b2.sh`); OHLCV tables after 5C/6C are verified; floorsheet summaries in MotherDuck (tables to be approved); drop the partial MotherDuck `floorsheet` (2014–2022) once the quota resets
+5. Migrate the data to the cloud: ⏳ MotherDuck `nepse` has the small tables, the 6 OHLCV tables and the `rename_map` view (5E, 2026-10-05: partial floorsheet dropped, counts verified); floorsheet → B2 monthly Parquet (`python -m nepse.b2`, `scripts/run_b2.sh`); floorsheet summaries in MotherDuck (tables to be approved)
 6. Daily updates on GitHub Actions
 7. Technical dashboard
 8. Fundamental dashboard
@@ -70,7 +70,7 @@ Status (2026-09-24 23:00): **Floorsheet, fundamentals and prices done locally. C
 **Done today:** prices verified and pushed (5C/5D/6C/6D); MotherDuck `nepse` has the small tables + views; the full floorsheet is on B2 (148 monthly files, verified). Both agents are idle. No jobs are running.
 
 **Next, in order:**
-1. After MotherDuck's daily quota resets: `DROP TABLE nepse.floorsheet` (partial, 2014–2022), then upload the OHLCV tables: `python -m nepse.cloud --tables ohlcv_daily,ohlcv_adjusted,adjustment_factors,ohlcv_floorsheet,ohlcv_disagreements,ohlcv_adjusted_ref`. The floorsheet views in MotherDuck must then point at B2 or be dropped.
+1. ✅ (2026-10-05, 5E) MotherDuck floorsheet + `floorsheet_current_symbols` dropped; OHLCV tables uploaded and verified; `nepse.cloud` no longer uploads the floorsheet.
 2. Propose the floorsheet summary tables for MotherDuck (per symbol/day, per broker/day) and get the owner's approval.
 3. Daily updates on GitHub Actions: they write to B2 (the current month file) + MotherDuck. The secrets `MOTHERDUCK_TOKEN` and `B2_*` go into GitHub secrets (not set yet). Catch up the floorsheet from 2026-09-23 on.
 4. Small open items: `nepse compact-log`; 2024-09-01 has no second source; rights book-close dates are missing; 123 equities lack listed_shares.
