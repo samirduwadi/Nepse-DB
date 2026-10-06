@@ -6,5 +6,4 @@ __pycache__/
 archives/
 .pytest_cache/
 logs/
-.tasks/
 .env
