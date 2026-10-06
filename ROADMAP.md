@@ -1,6 +1,6 @@
 # Roadmap
 
-Status (2026-09-24 23:00): **Data caught up to 2026-10-05 (5F). Floorsheet, fundamentals and prices done locally. Cloud: MotherDuck (small tables) + B2 (floorsheet) set up; OHLCV upload and summaries next, then daily updates.** See "Handoff" below.
+Status (2026-10-06): **Steps 0–7 done; daily and weekly updates run on GitHub Actions.** See "Handoff" below.
 
 ## Decided
 - Private GitHub repo: github.com/samirduwadi/Nepse-DB (created 2026-09-24; code and docs only, the data stays out of git)
@@ -77,15 +77,14 @@ Status (2026-09-24 23:00): **Data caught up to 2026-10-05 (5F). Floorsheet, fund
 ## Open questions
 - (none open)
 
-## Handoff (end of 2026-09-24, late)
-**Done today:** prices verified and pushed (5C/5D/6C/6D); MotherDuck `nepse` has the small tables + views; the full floorsheet is on B2 (148 monthly files, verified). Both agents are idle. No jobs are running.
+## Handoff (2026-10-06 ~03:30 NPT, moving from laptop to PC)
+**State:** all data current to 2026-10-05; steps 0–7 done. Daily (15:45 + 18:45 NPT, Sun–Fri) and weekly (Sat 07:00 NPT) jobs run on GitHub Actions, with ntfy alerts; B2 state v2; MotherDuck has every small table. New machine setup: `SETUP.md`. Working rules: `docs/WORKING_NOTES.md`.
 
 **Next, in order:**
-1. ✅ (2026-10-05, 5E) MotherDuck floorsheet + `floorsheet_current_symbols` dropped; OHLCV tables uploaded and verified; `nepse.cloud` no longer uploads the floorsheet.
-1b. ✅ (2026-10-05, 5F) Catch-up 09-23 → 10-05: floorsheet (AKT8; 10-05 from ShareHub until AKT8 publishes it), daily totals, prices, OHLCV and adjusted rebuilt; B2 2026-09/10 and MotherDuck refreshed. Fundamentals refreshed the same day (6E, `REFRESH_BEFORE=` in run_fundamentals.sh). Some new bonus steps still show cause `unknown`: yonepse lists them without a book-close date, so the ±5-day match misses them (the factors themselves are right).
-2. Floorsheet summary tables: proposal in `.tasks/STEP5G_SUMMARIES_PROPOSAL.md`, waiting for the owner's approval and the table-3 storage option.
-3. Daily updates on GitHub Actions: they write to B2 (the current month file) + MotherDuck. The secrets `MOTHERDUCK_TOKEN` and `B2_*` go into GitHub secrets (not set yet). daily_totals can store a zero/partial row when fetched during market hours (09-24 did), and the fetcher skips stored days, so step 6 must only fetch after 15:00 NPT or re-fetch rows that don't match.
-4. Small open items: `nepse compact-log`; 2024-09-01 has no second source; rights book-close dates are missing; 123 equities lack listed_shares.
+1. Verify the first automatic daily run (2026-10-06, the first with step 7 code): 10-06 in B2 month 2026-10, 17 index rows for 10-06, market cap saved, B2 state v3, ntfy "OK".
+2. Verify the first weekly run (Saturday 2026-10-10).
+3. Owner decisions waiting: floorsheet summary tables (`.tasks/STEP5G_SUMMARIES_PROPOSAL.md`, on hold), `symbol_history` from the 193 completed mergers, the nice-to-have gaps (broker details, debentures, announcements, company profile), then dashboards (steps 8–9).
+4. Small open items: label new bonus factors whose corporate action has no book-close date (cause shows `unknown`); 2024-09-01 has no second source; 123 equities lack listed_shares.
 
 ## Decisions log
 - 2026-10-05: B2 is the store of record (state bundles + floorsheet months); GitHub Actions is the only writer, the PC runs `nepse sync-down` before working.
