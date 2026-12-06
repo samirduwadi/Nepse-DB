@@ -7,3 +7,10 @@ archives/
 .pytest_cache/
 logs/
 .env
+
+# Local AI-agent workflow files (kept on the dev machine, not published)
+.tasks/
+AGENTS.md
+CLAUDE.md
+opencode.json
+docs/WORKING_NOTES.md

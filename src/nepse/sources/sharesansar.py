@@ -437,7 +437,7 @@ def parse_dividends(rows: list[dict],
 #
 # sharesansar does not serve rights book-close dates, and its event pages only
 # carry dividend/AGM closures (probed 2026-10-06: no book-close event exists for
-# the two latest rights, see .tasks/STEP7E_REPORT.md). ShareHub's announcement
+# the two latest rights). ShareHub's announcement
 # API does: /data/api/v1/announcement?symbol=X returns that company's
 # announcements and the body carries "Book Close Date : M/D/YYYY" in Gregorian.
 
