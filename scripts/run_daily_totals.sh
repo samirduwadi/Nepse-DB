@@ -1,7 +1,7 @@
 #!/bin/bash
 # floorsheet_daily_totals backfill: the three sources one after another
 # (sharehub, nepsetrading, merolagani). Resumable; rerun to fill gaps or
-# extend to today. The planner launches this; daily updates reuse it.
+# extend to today. Launched by hand (long run); daily updates reuse it.
 export PATH="$HOME/.local/bin:$PATH"
 export UV_PROJECT_ENVIRONMENT="$HOME/.venvs/nepse"
 export POLARS_MAX_THREADS=2

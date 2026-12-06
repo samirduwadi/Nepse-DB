@@ -1,33 +1,14 @@
 # Operations guide
 
-How this project is worked on day to day: agents, jobs, data layout, and hard-won rules.
-
-## Working model
-- **Claude (planner)** plans, writes task specs, assigns them to opencode agents, and **verifies** every report before it goes to the owner.
-- **opencode agents** (model `opencode/muse-spark-1.3-contributor-free`) run in HERDR panes and do the building. Both were started in the project root, so they read `AGENTS.md`.
-  - `builder` (pane w1:p4): owns the core pipeline (`cli.py`, storage, merges, OHLCV). It commits.
-  - `sharehub` (pane w1:p3): owns the source downloaders (sharehub, nepsetrading, daily_totals, prices, fundamentals, adjust).
-- Task specs and reports live in **`.tasks/`** (gitignored): `STEPxx_*.md` is a spec, `STEPxx_REPORT.md` is the agent's report.
-- Only 2 agents at a time (the WSL memory limit).
-
-### Starting an agent (HERDR)
-```bash
-herdr pane send-text <pane> 'cd /mnt/c/Personal/Nepse && export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$PATH" && clear'
-herdr pane send-keys <pane> Enter
-herdr agent start <name> --kind opencode --pane <pane>
-herdr agent prompt <name> "Read AGENTS.md, then read and do .tasks/STEPxx_....md"
-```
-- The Windows opencode on PATH is broken in WSL; always use `~/.opencode/bin/opencode`.
-- The model comes from `opencode.json` in the project root (opencode v2 has no `-m` flag).
-- A first prompt sent right after `agent start` is sometimes dropped. Check that the status becomes `working`.
+How the pipeline runs day to day: long jobs, the environment, the data layout, B2 state, the calendar and the daily update, plus the hard-won rules.
 
 ## Long jobs (downloads/backfills)
-- **Never run jobs longer than about 40 minutes from an agent's shell.** opencode kills them after about 1 hour (this happened, with no exit line logged). Agents build and smoke-test; the planner launches the full run:
+- Long backfills run detached from the terminal, so closing it doesn't kill them:
   ```bash
   setsid nohup scripts/run_<job>.sh >/dev/null 2>&1 < /dev/null &
   ```
 - Every job script logs to `logs/<job>.log`, is **resumable** (per-day/per-symbol manifests, appended only after the file is written), and most use a supervisor loop that restarts on exit code 75 (the RSS guard).
-- **Killing jobs:** anchor the pattern (`pgrep -f '^/home/Luffy/.venvs/nepse/bin/python .*<module>'`), then `kill <pid>`. An unanchored `pkill -f '<text>'` matches the caller's own shell and kills it.
+- **Killing jobs:** anchor the pattern (`pgrep -f "^$HOME/.venvs/nepse/bin/python .*<module>"`), then `kill <pid>`. An unanchored `pkill -f '<text>'` matches the caller's own shell and kills it.
 - A PC shutdown kills everything. Resume by relaunching the same script.
 
 ### Job scripts (`scripts/`)
@@ -42,14 +23,14 @@ herdr agent prompt <name> "Read AGENTS.md, then read and do .tasks/STEPxx_....md
 | run_daily_totals.sh | per-day totals (Merolagani ≤2023-06-26, ShareHub, nepsetrading) | done |
 | run_prices.sh | raw OHLCV (ShareHub, GitHub, nepsetrading adjusted/unadjusted) | done |
 | run_fundamentals.sh / run_fundamentals_clean.sh | raw fundamentals / clean tables | done |
-| run_ohlcv.sh | clean ohlcv_daily build (step 5C) | in progress (builder) |
+| run_ohlcv.sh | clean ohlcv_daily build (step 5C) | done |
 | run_nepsealpha_weekly.sh | NepseAlpha refetch (1 req/s) + `nepsealpha-push` to B2 | weekly, PC only |
 
 ## Environment
 - `uv` with the venv **outside** the project: `export UV_PROJECT_ENVIRONMENT=$HOME/.venvs/nepse PATH="$HOME/.local/bin:$PATH"`, then `uv run nepse …` / `uv run pytest`.
-- WSL: about 7.7 GB of RAM plus an 8 GB swap (`C:\Users\hp\.wslconfig`). Every loader **streams one day or one symbol at a time**; `POLARS_MAX_THREADS=2`; DuckDB `SET memory_limit='1GB'; SET threads=2`.
+- WSL: about 7.7 GB of RAM plus an 8 GB swap (set in `.wslconfig`). Every loader **streams one day or one symbol at a time**; `POLARS_MAX_THREADS=2`; DuckDB `SET memory_limit='1GB'; SET threads=2`.
 - The project is on the Windows drive (`/mnt/c`), where small files are about 35× slower. Write few, large files.
-- Git: the private repo `github.com/samirduwadi/Nepse-DB`. Auth goes through Windows Git Credential Manager (a repo-local `credential.helper`); there's no `gh` CLI. Commit as samirduwadi <samir.duwadi0@gmail.com>. Agents commit locally; the planner verifies, then pushes.
+- Git: `github.com/samirduwadi/Nepse-DB`. Auth goes through Windows Git Credential Manager (a repo-local `credential.helper`).
 
 ## Data layout
 ```

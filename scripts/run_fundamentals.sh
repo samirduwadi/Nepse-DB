@@ -2,7 +2,7 @@
 # Fundamentals raw backfill: yonepse (static JSON, seeds the symbol list),
 # then nepsealpha and merolagani_company in parallel (different sites).
 # Resumable via per-source manifests. Logs to logs/fundamentals.log.
-# The planner launches this.
+# Launched by hand (long run).
 export PATH="$HOME/.local/bin:$PATH"
 export UV_PROJECT_ENVIRONMENT="$HOME/.venvs/nepse"
 export POLARS_MAX_THREADS=2

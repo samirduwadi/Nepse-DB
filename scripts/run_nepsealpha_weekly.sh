@@ -2,7 +2,7 @@
 # Weekly NepseAlpha refresh (blocked from GitHub Actions, so it runs on the PC):
 # refetch every symbol not fetched today, then upload data/raw/nepsealpha to
 # B2 as state/nepsealpha.tar.gz for the weekly job. Resumable via the manifest.
-# Logs to logs/nepsealpha_weekly.log. The planner launches this:
+# Logs to logs/nepsealpha_weekly.log. Launch it with:
 #   setsid nohup scripts/run_nepsealpha_weekly.sh >/dev/null 2>&1 < /dev/null &
 export PATH="$HOME/.local/bin:$PATH"
 export UV_PROJECT_ENVIRONMENT="$HOME/.venvs/nepse"

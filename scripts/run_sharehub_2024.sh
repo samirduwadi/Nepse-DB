@@ -2,7 +2,7 @@
 # Supervisor for the ShareHub 2024 backfill (trade_time + cross-check of the
 # HF-loaded 2024 clean days): restarts on RSS-guard trips (exit 75).
 # Any other exit code (0 = range complete, else error) stops the loop.
-# Queued by the planner AFTER the 2023 run (scripts/run_sharehub.sh) ends.
+# Run AFTER the 2023 run (scripts/run_sharehub.sh) ends.
 export PATH="$HOME/.local/bin:$PATH"
 export UV_PROJECT_ENVIRONMENT="$HOME/.venvs/nepse"
 export POLARS_MAX_THREADS=2

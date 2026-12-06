@@ -2,7 +2,7 @@
 # Raw price backfill: ShareHub (primary), GitHub (backup, SHA-pinned),
 # nepsetrading (adjusted + unadjusted). ShareHub runs first; github and
 # nepsetrading run in parallel (different sites). Logs to logs/prices.log.
-# The planner launches this; resumable via each source's manifest.
+# Launched by hand (long run); resumable via each source's manifest.
 export PATH="$HOME/.local/bin:$PATH"
 export UV_PROJECT_ENVIRONMENT="$HOME/.venvs/nepse"
 export POLARS_MAX_THREADS=2

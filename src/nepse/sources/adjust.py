@@ -102,7 +102,7 @@ def load_unadjusted(symbol: str, allow_nt_fallback: bool = False) -> pl.DataFram
     builder ships it, tests may pass ``allow_nt_fallback`` to use nepsetrading's
     own unadjusted series instead — never in a real build.
 
-    Only ``close`` is used: the planner may still change opens/highs/lows, and
+    Only ``close`` is used: a later step may still change opens/highs/lows, and
     that must not move the factors.
     """
     if ohlcv_daily_available():

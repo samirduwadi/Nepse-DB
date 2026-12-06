@@ -1,6 +1,6 @@
 name: daily
 
-# Step 6.3: daily update (plan .tasks/STEP6_GHA_PROPOSAL.md). Restores state
+# Step 6.3: daily update. Restores state
 # from B2, adds every pending trading day, verifies it against >=2 reported
 # totals and publishes to B2 + MotherDuck. Scheduled since 2026-10-05
 # (owner's choice); can also be started by hand.
